@@ -1,0 +1,6 @@
+id=tesla_aa_ksu
+name=Tesla Android Auto (KSU)
+version=v0.1.0
+versionCode=1
+author=TeslaAA-KSU
+description=Native root Android Auto to Tesla AMD Ryzen HTTPS/WebCodecs bridge (zero VPN, iptables routing, WebUI)

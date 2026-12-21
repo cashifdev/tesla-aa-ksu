@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Android Auto — Tesla KSU</title>
+<style>
+  :root {
+    --bg: #070a10;
+    --bar-top: #141c28;
+    --bar-bot: #0c111a;
+    --surface: rgba(255, 255, 255, .065);
+    --surface-hover: rgba(255, 255, 255, .12);
+    --border: rgba(255, 255, 255, .10);
+    --accent: #38bdf8;
+    --accent-bg: rgba(56, 189, 248, .18);
+    --accent-border: rgba(56, 189, 248, .55);
+    --text: #f8fafc;
+    --muted: #94a3b8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  html, body {
+    width: 100vw; height: 100vh; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+    touch-action: none;
+    display: flex; flex-direction: column;
+  }
+
+  /* Tesla-OEM sleek dedicated top bar — Android Auto renders strictly BELOW this bar */
+  #topbar {
+    flex: 0 0 50px;
+    height: 50px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 0 14px;
+    background: linear-gradient(180deg, var(--bar-top) 0%, var(--bar-bot) 100%);
+    border-bottom: 1px solid rgba(255,255,255,.09);
+    box-shadow: 0 2px 12px rgba(0,0,0,.45);
+    z-index: 40;
+  }
+  .bar-left, .bar-right {
+    display: flex; align-items: center; gap: 10px;
+  }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    height: 36px; padding: 0 14px; border-radius: 999px;
+    background: rgba(255,255,255,.05);
+    border: 1px solid rgba(255,255,255,.09);
+  }
+  .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: #ef4444; flex-shrink: 0;
+    transition: background .2s, box-shadow .2s;
+  }
+  .dot.warn { background: #f59e0b; box-shadow: 0 0 8px rgba(245,158,11,.5); }
+  .dot.ok { background: #22c55e; box-shadow: 0 0 9px rgba(34,197,94,.7); }
+  #bar-fps {
+    font-size: 12.5px; font-weight: 700; color: #f8fafc;
+    letter-spacing: .2px; font-variant-numeric: tabular-nums;
+  }
+  .sep { width: 1px; height: 14px; background: rgba(255,255,255,.14); }
+  #bar-meta {
+    font-size: 11.5px; color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Tactile OEM icon buttons — wide touch targets for driving */
+  .nav-group {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px; border-radius: 12px;
+    background: rgba(0,0,0,.28);
+    border: 1px solid rgba(255,255,255,.07);
+  }
+  .tbtn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    height: 38px; min-width: 56px; padding: 0 16px; border-radius: 9px;
+    border: 1px solid transparent;
+    background: transparent; color: #cbd5e1;
+    font-size: 13px; font-weight: 600; cursor: pointer;
+    transition: background .15s, color .15s, border-color .15s, transform .1s;
+  }
+  .tbtn:hover { background: var(--surface-hover); color: #fff; }
+  .tbtn:active { transform: scale(.93); background: var(--accent-bg); color: #fff; }
+  .tbtn.active {
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+    color: #e0f2fe;
+  }
+  .tbtn.settings-btn {
+    height: 38px; min-width: 112px; padding: 0 18px; border-radius: 11px;
+    background: linear-gradient(180deg, rgba(56,189,248,.22) 0%, rgba(2,132,199,.22) 100%);
+    border: 1px solid rgba(56,189,248,.38);
+    color: #e0f2fe;
+  }
+  .tbtn.settings-btn:hover, .tbtn.settings-btn.active {
+    background: linear-gradient(180deg, rgba(56,189,248,.38) 0%, rgba(2,132,199,.38) 100%);
+    border-color: rgba(56,189,248,.75);
+    color: #fff;
+  }
+  .tbtn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .tbtn svg.solid { fill: currentColor; stroke: none; }
+
+  /* Android Auto display area strictly below topbar */
+  #stage {
+    flex: 1 1 auto; min-height: 0; width: 100%;
+    position: relative;
+    display: flex; align-items: center; justify-content: center;
+    background: #000; overflow: hidden;
+  }
+  #screen {
+    display: block; background: #050507;
+    touch-action: none; cursor: pointer;
+  }
+
+  #splash {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    background: radial-gradient(circle at center, #111827 0%, #050507 75%);
+    z-index: 10; transition: opacity .2s ease;
+  }
+  #splash.hidden { opacity: 0; pointer-events: none; }
+  .spinner {
+    width: 44px; height: 44px; border-radius: 50%;
+    border: 3px solid rgba(255,255,255,.15);
+    border-top-color: var(--accent);
+    animation: spin .85s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #splash-title { font-size: 20px; font-weight: 600; letter-spacing: .2px; }
+  #splash-sub { font-size: 13px; color: var(--muted); max-width: 80vw; text-align: center; }
+
+  /* Tesla-style Settings & Layout Panel */
+  #settings-panel {
+    position: fixed; top: 58px; left: 14px; z-index: 50;
+    display: none; flex-direction: column; gap: 11px;
+    width: 370px; max-width: calc(100vw - 28px);
+    max-height: calc(100vh - 70px); overflow-y: auto;
+    padding: 15px; border-radius: 16px;
+    background: rgba(12, 17, 27, 0.96);
+    backdrop-filter: blur(18px);
+    border: 1px solid rgba(255,255,255,.14);
+    box-shadow: 0 20px 50px rgba(0,0,0,.78);
+  }
+  #settings-panel.open { display: flex; }
+  .panel-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-bottom: 8px; border-bottom: 1px solid rgba(255,255,255,.09);
+  }
+  .panel-header h3 { font-size: 15px; font-weight: 700; color: #f8fafc; }
+  .sec-label {
+    font-size: 10.5px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: .8px; color: var(--muted); margin-top: 2px;
+  }
+
+  /* 1-Tap Layout Preset Cards */
+  .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+  .preset-card {
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    padding: 9px 6px; border-radius: 11px;
+    background: rgba(255,255,255,.045);
+    border: 1px solid rgba(255,255,255,.10);
+    color: #e2e8f0; cursor: pointer; text-align: center;
+    transition: background .15s, border-color .15s, transform .1s;
+  }
+  .preset-card:active { transform: scale(.96); }
+  .preset-card.selected {
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+    color: #fff;
+  }
+  .preset-card .p-name { font-size: 12px; font-weight: 700; }
+  .preset-card .p-sub { font-size: 10px; color: var(--muted); }
+  .preset-card.selected .p-sub { color: #bae6fd; }
+
+  /* Segmented Control Rows */
+  .row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .row label { font-size: 12.5px; color: #cbd5e1; font-weight: 500; }
+  .seg {
+    display: inline-flex; padding: 2px; border-radius: 9px;
+    background: rgba(0,0,0,.38); border: 1px solid rgba(255,255,255,.09);
+  }
+  .seg button {
+    padding: 6px 11px; border: none; border-radius: 7px;
+    background: transparent; color: var(--muted);
+    font-size: 12px; font-weight: 600; cursor: pointer;
+    transition: background .15s, color .15s;
+  }
+  .seg button.active {
+    background: #0284c7; color: #fff;
+    box-shadow: 0 2px 6px rgba(2,132,199,.4);
+  }
+  .row select {
+    background: #141d2d; color: #f8fafc;
+    border: 1px solid rgba(255,255,255,.14);
+    border-radius: 9px; padding: 6px 10px; font-size: 12.5px; min-width: 150px;
+  }
+  .stats-box {
+    font-size: 10.5px; color: var(--muted); line-height: 1.5;
+    font-family: ui-monospace, monospace; white-space: pre;
+    background: rgba(0,0,0,.35); padding: 7px 10px; border-radius: 9px;
+    border: 1px solid rgba(255,255,255,.06);
+  }
+  .btn-row { display: flex; gap: 8px; margin-top: 2px; }
+  .btn {
+    flex: 1; padding: 11px 10px; border-radius: 11px;
+    border: 1px solid rgba(255,255,255,.12);
+    background: rgba(255,255,255,.08); color: #f8fafc;
+    font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .btn.primary {
+    background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
+    border-color: #38bdf8;
+    box-shadow: 0 4px 14px rgba(14,165,233,.32);
+  }
+  .btn.danger { background: rgba(239,68,68,.18); border-color: rgba(239,68,68,.42); color: #fca5a5; }
+  .btn:active { transform: scale(.97); }
+  #panel-msg { font-size: 12px; color: var(--accent); min-height: 15px; text-align: center; }
+</style>
+</head>
+<body>
+<div id="topbar">
+  <div class="bar-left">
+    <div class="nav-group">
+      <button class="tbtn" id="btn-home" title="Android Auto Home">
+        <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>
+      </button>
+      <button class="tbtn" id="btn-back" title="Back">
+        <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <button class="tbtn" id="btn-voice" title="Voice Assistant">
+        <svg viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5 10.5a7 7 0 0 0 14 0"/><path d="M12 17.5V21"/><path d="M8.5 21h7"/></svg>
+      </button>
+    </div>
+
+    <div class="nav-group">
+      <button class="tbtn" id="btn-night" title="Toggle Day / Night Mode">
+        <svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      </button>
+      <button class="tbtn" id="btn-kf" title="Refresh Video Frame">
+        <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+      </button>
+      <button class="tbtn" id="btn-fs" title="Fullscreen">
+        <svg viewBox="0 0 24 24"><path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/></svg>
+      </button>
+    </div>
+
+    <button class="tbtn settings-btn" id="btn-settings" title="Layout &amp; Quality Settings">
+      <svg class="solid" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>
+      <span>Settings</span>
+    </button>
+  </div>
+
+  <div class="bar-right">
+    <div class="status-pill">
+      <span id="status-dot" class="dot warn"></span>
+      <span id="bar-fps">AA</span>
+      <span class="sep"></span>
+      <span id="bar-meta">Connecting...</span>
+    </div>
+  </div>
+</div>
+
+<div id="stage">
+  <canvas id="screen"></canvas>
+  <div id="splash">
+    <div class="spinner"></div>
+    <div id="splash-title">Android Auto</div>
+    <div id="splash-sub">Connecting to phone...</div>
+  </div>
+</div>
+
+<div id="settings-panel">
+  <div class="panel-header">
+    <h3>Android Auto Layout &amp; Quality</h3>
+    <button class="tbtn" id="btn-close-settings" style="height:26px;min-width:26px;padding:0">✕</button>
+  </div>
+
+  <div class="sec-label">Quick Layout Presets</div>
+  <div class="presets">
+    <button class="preset-card" data-preset="wide">
+      <span class="p-name">Coolwalk Wide</span>
+      <span class="p-sub">Side Dock • Split</span>
+    </button>
+    <button class="preset-card" data-preset="balanced">
+      <span class="p-name">Balanced OEM</span>
+      <span class="p-sub">1080p • Crisp</span>
+    </button>
+    <button class="preset-card" data-preset="bottom">
+      <span class="p-name">Bottom Bar</span>
+      <span class="p-sub">Large Buttons</span>
+    </button>
+  </div>
+
+  <div class="sec-label">Android Auto Layout</div>
+  <div class="row">
+    <label>Dock Side</label>
+    <div class="seg" id="seg-lhd">
+      <button data-val="true">Left (LHD)</button>
+      <button data-val="false">Right (RHD)</button>
+    </div>
+  </div>
+  <div class="row">
+    <label>Screen Mode</label>
+    <div class="seg" id="seg-mode">
+      <button data-val="full">Full Auto</button>
+      <button data-val="16_9">Wide 16:9</button>
+    </div>
+  </div>
+  <div class="row">
+    <label>AA Status Clock</label>
+    <div class="seg" id="seg-clock">
+      <button data-val="false">Show</button>
+      <button data-val="true">Hide</button>
+    </div>
+  </div>
+
+  <div class="sec-label">Video &amp; Audio</div>
+  <div class="row">
+    <label>Resolution</label>
+    <div class="seg" id="seg-res">
+      <button data-val="480p">480p</button>
+      <button data-val="720p">720p</button>
+      <button data-val="1080p">1080p</button>
+    </div>
+  </div>
+  <div class="row">
+    <label>Frame Rate</label>
+    <div class="seg" id="seg-fps">
+      <button data-val="30">30 FPS</button>
+      <button data-val="60">60 FPS</button>
+    </div>
+  </div>
+  <div class="row">
+    <label>Layout Scale (DPI)</label>
+    <select id="set-dpi">
+      <option value="140">140 (Ultra Wide Split)</option>
+      <option value="160">160 (Wide Side Dock)</option>
+      <option value="175">175 (Coolwalk Wide)</option>
+      <option value="200">200 (Balanced OEM)</option>
+      <option value="220">220 (Crisp Medium)</option>
+      <option value="250">250 (Bottom Bar / Large)</option>
+      <option value="280">280 (Extra Large)</option>
+    </select>
+  </div>
+  <div class="row">
+    <label>Audio</label>
+    <div class="seg" id="seg-audio">
+      <button data-val="false">Tesla BT</button>
+      <button data-val="true">AAP Sink</button>
+    </div>
+  </div>
+
+  <div id="hud-stats" class="stats-box">Waiting for stream...</div>
+
+  <div class="btn-row">
+    <button class="btn primary" id="btn-apply">Save &amp; Apply</button>
+    <button class="btn danger" id="btn-reset-aa" style="flex:0 0 96px">Reset AA</button>
+  </div>
+  <div id="panel-msg"></div>
+</div>
+
+<script>
+(() => {
+  const stage = document.getElementById('stage');
+  const canvas = document.getElementById('screen');
+  const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+  const splash = document.getElementById('splash');
+  const splashSub = document.getElementById('splash-sub');
+  const statusDot = document.getElementById('status-dot');
+  const barFps = document.getElementById('bar-fps');
+  const barMeta = document.getElementById('bar-meta');
+  const btnSettings = document.getElementById('btn-settings');
+  const settingsPanel = document.getElementById('settings-panel');
+  const hudStats = document.getElementById('hud-stats');
+  const panelMsg = document.getElementById('panel-msg');
+
+  let fullW = 1920, fullH = 1080;
+  let marginW = 0, marginH = 0;
+  let activeW = 1920, activeH = 1080;
+  let screenMode = 'full';
+  let aaFps = 60;
+  let nightMode = false;
+
+  // Settings form state
+  const cfgState = {
+    resolution: '1080p',
+    fps: 60,
+    dpi: 210,
+    audio_sinks: false,
+    left_hand: true,
+    hide_clock: false,
+    screen_mode: 'full',
+  };
+
+  let ws = null;
+  let decoder = null;
+  let decoderConfigured = false;
+  let gotKeyFrame = false;
+  let lastCodec = '';
+  let framesDecoded = 0;
+  let fpsCounter = 0;
+  let currentFps = 0;
+  let bytesInSec = 0;
+  let currentKbps = 0;
+  let lastKfReq = 0;
+  let resizeTimer = null;
+  let pendingFrame = null;
+  let rafScheduled = false;
+  let moveRafPending = false;
+  let lastMovedSlot = -1;
+
+  function paintPendingFrame() {
+    rafScheduled = false;
+    const frame = pendingFrame;
+    if (!frame) return;
+    pendingFrame = null;
+    try {
+      const fw = frame.displayWidth || fullW;
+      const fh = frame.displayHeight || fullH;
+      const sx = Math.min(fw - 2, Math.floor(marginW / 2));
+      const sy = Math.min(fh - 2, Math.floor(marginH / 2));
+      const sw = Math.max(2, Math.min(fw - sx, activeW));
+      const sh = Math.max(2, Math.min(fh - sy, activeH));
+      if (canvas.width !== sw || canvas.height !== sh) {
+        canvas.width = sw;
+        canvas.height = sh;
+      }
+      ctx.drawImage(frame, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+      framesDecoded++;
+      fpsCounter++;
+      if (framesDecoded === 1) {
+        splash.classList.add('hidden');
+        statusDot.className = 'dot ok';
+      }
+    } finally {
+      frame.close();
+    }
+  }
+
+  function stageSize() {
+    return {
+      w: Math.round(stage.clientWidth || window.innerWidth),
+      h: Math.round(stage.clientHeight || (window.innerHeight - 50)),
+    };
+  }
+
+  function fitCanvas() {
+    const { w: vw, h: vh } = stageSize();
+    if (canvas.width !== activeW || canvas.height !== activeH) {
+      canvas.width = activeW;
+      canvas.height = activeH;
+    }
+    if (vw > vh && screenMode !== '16_9') {
+      // Full auto-margin mode: fill 100% of #stage strictly below top bar
+      canvas.style.width = vw + 'px';
+      canvas.style.height = vh + 'px';
+    } else {
+      const aspect = activeW / activeH;
+      let cw = vw;
+      let ch = Math.round(vw / aspect);
+      if (ch > vh) { ch = vh; cw = Math.round(vh * aspect); }
+      canvas.style.width = cw + 'px';
+      canvas.style.height = ch + 'px';
+    }
+  }
+
+  function sendViewport() {
+    const { w: vw, h: vh } = stageSize();
+    if (ws && ws.readyState === WebSocket.OPEN && vw > vh && vw >= 480 && vh >= 320) {
+      ws.send(JSON.stringify({ type: 'viewport', w: vw, h: vh }));
+    }
+  }
+
+  window.addEventListener('resize', () => {
+    fitCanvas();
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(sendViewport, 250);
+  });
+  fitCanvas();
+
+  async function requestWakeLock() {
+    try { if (navigator.wakeLock) await navigator.wakeLock.request('screen'); } catch (_) {}
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      requestWakeLock();
+      sendViewport();
+      requestKeyframe();
+    } else {
+      resetDecoder();
+    }
+  });
+  requestWakeLock();
+
+  function extractCodecFromAnnexB(u8) {
+    for (let i = 0; i + 7 < u8.length; i++) {
+      let nalStart = -1;
+      if (u8[i] === 0 && u8[i + 1] === 0) {
+        if (u8[i + 2] === 0 && u8[i + 3] === 1) nalStart = i + 4;
+        else if (u8[i + 2] === 1) nalStart = i + 3;
+      }
+      if (nalStart > 0 && nalStart + 4 <= u8.length) {
+        const nalType = u8[nalStart] & 0x1f;
+        if (nalType === 7) {
+          const hex = (b) => b.toString(16).padStart(2, '0').toUpperCase();
+          return `avc1.${hex(u8[nalStart + 1])}${hex(u8[nalStart + 2])}${hex(u8[nalStart + 3])}`;
+        }
+      }
+    }
+    return 'avc1.42E028';
+  }
+
+  function resetDecoder() {
+    if (pendingFrame) {
+      try { pendingFrame.close(); } catch (_) {}
+      pendingFrame = null;
+    }
+    if (decoder) {
+      try { decoder.close(); } catch (_) {}
+      decoder = null;
+    }
+    decoderConfigured = false;
+    gotKeyFrame = false;
+  }
+
+  function ensureDecoder(codecStr) {
+    if (!('VideoDecoder' in window)) {
+      splashSub.textContent = 'WebCodecs VideoDecoder not supported in this browser';
+      return false;
+    }
+    if (decoder && decoder.state === 'configured' && lastCodec === codecStr) {
+      return true;
+    }
+    resetDecoder();
+    lastCodec = codecStr;
+    try {
+      decoder = new VideoDecoder({
+        output: (frame) => {
+          if (pendingFrame) {
+            try { pendingFrame.close(); } catch (_) {}
+          }
+          pendingFrame = frame;
+          if (!rafScheduled) {
+            rafScheduled = true;
+            requestAnimationFrame(paintPendingFrame);
+          }
+        },
+        error: (err) => {
+          console.error('VideoDecoder error:', err);
+          resetDecoder();
+          requestKeyframe();
+        }
+      });
+      decoder.configure({
+        codec: codecStr,
+        codedWidth: fullW,
+        codedHeight: fullH,
+        hardwareAcceleration: 'prefer-hardware',
+        optimizeForLatency: true,
+      });
+      decoderConfigured = true;
+      return true;
+    } catch (e) {
+      console.error('Decoder configure failed:', e);
+      splashSub.textContent = 'Decoder error: ' + e.message;
+      return false;
+    }
+  }
+
+  function requestKeyframe() {
+    const now = performance.now();
+    if (now - lastKfReq < 600) return;
+    lastKfReq = now;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'keyframe' }));
+    }
+  }
+
+  function handleBinaryVideo(buf) {
+    if (document.hidden) return;
+    const view = new DataView(buf);
+    if (buf.byteLength < 10) return;
+    const kind = view.getUint8(0);
+    const hi = view.getUint32(1);
+    const lo = view.getUint32(5);
+    const tsUs = hi * 4294967296 + lo;
+    const payload = new Uint8Array(buf, 9);
+    bytesInSec += payload.byteLength;
+
+    if (kind === 0x01) {
+      const codec = extractCodecFromAnnexB(payload);
+      ensureDecoder(codec);
+      return;
+    }
+
+    const isKey = (kind === 0x02);
+    if (!decoderConfigured) {
+      if (isKey) {
+        const codec = extractCodecFromAnnexB(payload);
+        if (!ensureDecoder(codec)) return;
+      } else {
+        requestKeyframe();
+        return;
+      }
+    }
+
+    if (!gotKeyFrame) {
+      if (!isKey) {
+        requestKeyframe();
+        return;
+      }
+      gotKeyFrame = true;
+    }
+
+    if (!isKey && decoder.decodeQueueSize > 3) return;
+    if (decoder.decodeQueueSize > 8) {
+      resetDecoder();
+      requestKeyframe();
+      return;
+    }
+
+    try {
+      decoder.decode(new EncodedVideoChunk({
+        type: isKey ? 'key' : 'delta',
+        timestamp: tsUs,
+        data: payload,
+      }));
+    } catch (e) {
+      console.warn('decode chunk error:', e);
+      resetDecoder();
+      requestKeyframe();
+    }
+  }
+
+  function connectWS() {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const url = `${proto}//${location.host}/ws`;
+    statusDot.className = 'dot warn';
+    splashSub.textContent = 'Connecting to Android Auto stream...';
+
+    ws = new WebSocket(url);
+    ws.binaryType = 'arraybuffer';
+
+    ws.onopen = () => {
+      statusDot.className = 'dot warn';
+      splashSub.textContent = 'Connected — starting video...';
+      sendViewport();
+    };
+
+    ws.onmessage = (ev) => {
+      if (typeof ev.data === 'string') {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'config') {
+            fullW = msg.width || 1920;
+            fullH = msg.height || 1080;
+            marginW = msg.marginW || 0;
+            marginH = msg.marginH || 0;
+            activeW = msg.activeW || (fullW - marginW);
+            activeH = msg.activeH || (fullH - marginH);
+            screenMode = msg.screenMode || 'full';
+            aaFps = msg.fps || 60;
+            if (typeof msg.nightMode === 'boolean') {
+              nightMode = msg.nightMode;
+              document.getElementById('btn-night').classList.toggle('active', nightMode);
+            }
+            fitCanvas();
+            if (!msg.aaConnected) {
+              splashSub.textContent = 'Starting Android Auto...';
+            }
+          }
+        } catch (_) {}
+      } else if (ev.data instanceof ArrayBuffer) {
+        handleBinaryVideo(ev.data);
+      }
+    };
+
+    ws.onclose = () => {
+      statusDot.className = 'dot';
+      resetDecoder();
+      framesDecoded = 0;
+      splash.classList.remove('hidden');
+      splashSub.textContent = 'Reconnecting...';
+      setTimeout(connectWS, 400);
+    };
+
+    ws.onerror = () => {
+      try { ws.close(); } catch (_) {}
+    };
+  }
+  connectWS();
+
+  // Multi-touch + mouse bridge with 60Hz pointermove coalescing
+  const activePointers = new Map();
+  const rawToSlot = new Map();
+
+  function mapCoords(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const ny = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    return {
+      x: Math.round(nx * (activeW - 1)),
+      y: Math.round(ny * (activeH - 1)),
+    };
+  }
+
+  function sendTouch(action, changedId) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const entries = Array.from(activePointers.entries());
+    if (entries.length === 0) return;
+    let actionIdx = entries.findIndex(([id]) => id === changedId);
+    if (actionIdx < 0) actionIdx = 0;
+    const buf = new Uint8Array(4 + entries.length * 5);
+    buf[0] = 0x10;
+    buf[1] = action;
+    buf[2] = actionIdx;
+    buf[3] = entries.length;
+    let off = 4;
+    for (let i = 0; i < entries.length; i++) {
+      const [id, pt] = entries[i];
+      buf[off++] = id & 0xff;
+      buf[off++] = (pt.x >> 8) & 0xff;
+      buf[off++] = pt.x & 0xff;
+      buf[off++] = (pt.y >> 8) & 0xff;
+      buf[off++] = pt.y & 0xff;
+    }
+    ws.send(buf.buffer);
+  }
+
+  function allocSlot(rawId) {
+    if (rawToSlot.has(rawId)) return rawToSlot.get(rawId);
+    for (let s = 0; s < 10; s++) {
+      if (!activePointers.has(s)) {
+        rawToSlot.set(rawId, s);
+        return s;
+      }
+    }
+    return 0;
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (settingsPanel.classList.contains('open')) {
+      settingsPanel.classList.remove('open');
+      btnSettings.classList.remove('active');
+    }
+    e.preventDefault();
+    canvas.setPointerCapture(e.pointerId);
+    const slot = allocSlot(e.pointerId);
+    const isFirst = activePointers.size === 0;
+    activePointers.set(slot, mapCoords(e.clientX, e.clientY));
+    sendTouch(isFirst ? 0 : 5, slot);
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (!rawToSlot.has(e.pointerId)) return;
+    e.preventDefault();
+    const slot = rawToSlot.get(e.pointerId);
+    activePointers.set(slot, mapCoords(e.clientX, e.clientY));
+    lastMovedSlot = slot;
+    if (!moveRafPending) {
+      moveRafPending = true;
+      requestAnimationFrame(() => {
+        moveRafPending = false;
+        if (activePointers.size > 0 && lastMovedSlot >= 0) {
+          sendTouch(2, lastMovedSlot);
+        }
+      });
+    }
+  });
+
+  function handlePointerEnd(e) {
+    if (!rawToSlot.has(e.pointerId)) return;
+    e.preventDefault();
+    const slot = rawToSlot.get(e.pointerId);
+    activePointers.set(slot, mapCoords(e.clientX, e.clientY));
+    const isLast = activePointers.size === 1;
+    sendTouch(isLast ? 1 : 6, slot);
+    activePointers.delete(slot);
+    rawToSlot.delete(e.pointerId);
+  }
+  canvas.addEventListener('pointerup', handlePointerEnd);
+  canvas.addEventListener('pointercancel', handlePointerEnd);
+
+  // Segmented control helper
+  function bindSeg(id, key, parseFn) {
+    const el = document.getElementById(id);
+    el.querySelectorAll('button').forEach((b) => {
+      b.onclick = () => {
+        cfgState[key] = parseFn(b.dataset.val);
+        syncSettingsUI();
+      };
+    });
+  }
+  bindSeg('seg-lhd', 'left_hand', (v) => v === 'true');
+  bindSeg('seg-mode', 'screen_mode', (v) => v);
+  bindSeg('seg-clock', 'hide_clock', (v) => v === 'true');
+  bindSeg('seg-res', 'resolution', (v) => v);
+  bindSeg('seg-fps', 'fps', (v) => Number(v));
+  bindSeg('seg-audio', 'audio_sinks', (v) => v === 'true');
+
+  document.getElementById('set-dpi').onchange = (e) => {
+    cfgState.dpi = Number(e.target.value);
+    syncSettingsUI();
+  };
+
+  // 1-Tap Layout Presets
+  document.querySelectorAll('.preset-card').forEach((card) => {
+    card.onclick = () => {
+      const p = card.dataset.preset;
+      if (p === 'wide') {
+        cfgState.resolution = '1080p';
+        cfgState.dpi = 175;
+        cfgState.screen_mode = 'full';
+      } else if (p === 'balanced') {
+        cfgState.resolution = '1080p';
+        cfgState.dpi = 200;
+        cfgState.screen_mode = 'full';
+      } else if (p === 'bottom') {
+        cfgState.resolution = '1080p';
+        cfgState.dpi = 250;
+        cfgState.screen_mode = 'full';
+      }
+      syncSettingsUI();
+    };
+  });
+
+  function syncSettingsUI() {
+    const setActive = (id, val) => {
+      document.querySelectorAll(`#${id} button`).forEach((b) => {
+        b.classList.toggle('active', b.dataset.val === String(val));
+      });
+    };
+    setActive('seg-lhd', cfgState.left_hand);
+    setActive('seg-mode', cfgState.screen_mode);
+    setActive('seg-clock', cfgState.hide_clock);
+    setActive('seg-res', cfgState.resolution);
+    setActive('seg-fps', cfgState.fps);
+    setActive('seg-audio', cfgState.audio_sinks);
+
+    const dpiSel = document.getElementById('set-dpi');
+    const dpiStr = String(cfgState.dpi);
+    if (!Array.from(dpiSel.options).some((o) => o.value === dpiStr)) {
+      const opt = document.createElement('option');
+      opt.value = dpiStr; opt.textContent = dpiStr + ' (Custom)';
+      dpiSel.appendChild(opt);
+    }
+    dpiSel.value = dpiStr;
+
+    // Highlight matching preset card
+    document.querySelectorAll('.preset-card').forEach((card) => {
+      const p = card.dataset.preset;
+      const match =
+        (p === 'wide' && cfgState.resolution === '1080p' && cfgState.dpi <= 180) ||
+        (p === 'balanced' && cfgState.resolution === '1080p' && cfgState.dpi > 180 && cfgState.dpi <= 225) ||
+        (p === 'bottom' && cfgState.resolution === '1080p' && cfgState.dpi >= 240);
+      card.classList.toggle('selected', match);
+    });
+  }
+
+  async function loadSettings() {
+    try {
+      const r = await fetch('/api/config');
+      const c = await r.json();
+      cfgState.resolution = c.resolution || '1080p';
+      cfgState.fps = Number(c.fps || 60);
+      cfgState.dpi = Number(c.dpi || 200);
+      cfgState.audio_sinks = !!c.audio_sinks;
+      cfgState.left_hand = c.left_hand !== false;
+      cfgState.hide_clock = !!c.hide_clock;
+      cfgState.screen_mode = c.screen_mode || 'full';
+      syncSettingsUI();
+    } catch (_) {}
+  }
+
+  function toggleSettings() {
+    const open = settingsPanel.classList.toggle('open');
+    btnSettings.classList.toggle('active', open);
+    panelMsg.textContent = '';
+    if (open) loadSettings();
+  }
+
+  btnSettings.onclick = toggleSettings;
+  document.getElementById('btn-close-settings').onclick = toggleSettings;
+
+  document.getElementById('btn-apply').onclick = async () => {
+    panelMsg.textContent = 'Applying layout & restarting...';
+    try {
+      await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cfgState),
+      });
+      settingsPanel.classList.remove('open');
+      btnSettings.classList.remove('active');
+    } catch (e) {
+      panelMsg.textContent = 'Error: ' + e.message;
+    }
+  };
+
+  document.getElementById('btn-reset-aa').onclick = async () => {
+    panelMsg.textContent = 'Resetting Android Auto...';
+    try {
+      await fetch('/api/reset-aa', { method: 'POST' });
+      settingsPanel.classList.remove('open');
+      btnSettings.classList.remove('active');
+    } catch (_) {}
+  };
+
+  document.getElementById('btn-home').onclick = () => ws?.send(JSON.stringify({ type: 'key', code: 3 }));
+  document.getElementById('btn-back').onclick = () => ws?.send(JSON.stringify({ type: 'key', code: 4 }));
+  document.getElementById('btn-voice').onclick = () => ws?.send(JSON.stringify({ type: 'key', code: 84 }));
+  document.getElementById('btn-night').onclick = () => {
+    nightMode = !nightMode;
+    document.getElementById('btn-night').classList.toggle('active', nightMode);
+    ws?.send(JSON.stringify({ type: 'night', enabled: nightMode }));
+  };
+  document.getElementById('btn-kf').onclick = () => {
+    resetDecoder();
+    requestKeyframe();
+  };
+  document.getElementById('btn-fs').onclick = () => {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+    else document.exitFullscreen?.();
+  };
+
+  setInterval(() => {
+    currentFps = fpsCounter;
+    fpsCounter = 0;
+    currentKbps = Math.round((bytesInSec * 8) / 1000);
+    bytesInSec = 0;
+    const { w: sw, h: sh } = stageSize();
+    barFps.textContent = currentFps > 0 ? `${currentFps} FPS` : 'AA';
+    const bw = currentKbps >= 1000 ? `${(currentKbps / 1000).toFixed(1)} Mbps` : `${currentKbps} kbps`;
+    barMeta.textContent = `${activeW}×${activeH} • ${bw}`;
+    hudStats.textContent =
+      `Stage: ${sw}x${sh} | AA: ${activeW}x${activeH} (m:${marginW}x${marginH})\n` +
+      `FPS: ${currentFps} | ${bw} (${lastCodec || '—'}) | Queue: ${decoder ? decoder.decodeQueueSize : 0}`;
+  }, 1000);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Tesla Android Auto — KernelSU</title>
+<style>
+  :root {
+    --bg: #0b0f17; --card: #131a26; --border: rgba(255,255,255,.08);
+    --text: #f1f5f9; --muted: #94a3b8; --accent: #38bdf8;
+    --ok: #22c55e; --warn: #f59e0b; --err: #ef4444;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    padding: 16px 14px 48px; line-height: 1.45;
+  }
+  .header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+  .title { font-size: 20px; font-weight: 700; }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 14px; padding: 14px; margin-bottom: 12px;
+  }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .7px; color: var(--muted); margin-bottom: 10px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .pill {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 9px 11px; border-radius: 10px; background: rgba(255,255,255,.03);
+    border: 1px solid var(--border); font-size: 12px;
+  }
+  .badge { font-weight: 600; font-size: 11px; padding: 2px 7px; border-radius: 999px; }
+  .badge.ok { background: rgba(34,197,94,.18); color: #4ade80; }
+  .badge.err { background: rgba(239,68,68,.18); color: #f87171; }
+  .badge.warn { background: rgba(245,158,11,.18); color: #fbbf24; }
+  .btn-row { display: flex; gap: 8px; margin-top: 10px; }
+  .btn {
+    flex: 1; padding: 10px 8px; border-radius: 11px; border: 1px solid var(--border);
+    background: rgba(255,255,255,.06); color: var(--text);
+    font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .btn.primary { background: #0284c7; border-color: #38bdf8; }
+  .btn.danger { background: rgba(239,68,68,.2); border-color: rgba(239,68,68,.4); color: #fca5a5; }
+  .btn:active { transform: scale(.98); }
+  .field { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .field:last-child { border-bottom: none; }
+  .field label { font-size: 13px; color: #e2e8f0; }
+  .field input, .field select {
+    background: #0b1220; color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 10px; font-size: 13px; min-width: 132px;
+  }
+  .url-box {
+    margin-top: 10px; padding: 10px 12px; border-radius: 10px;
+    background: rgba(56,189,248,.1); border: 1px solid rgba(56,189,248,.25);
+    font-size: 12px; color: #bae6fd; word-break: break-all;
+  }
+  pre {
+    background: #070a10; border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px; font-size: 11px; color: #cbd5e1; max-height: 170px;
+    overflow: auto; white-space: pre-wrap; word-break: break-word;
+  }
+  #toast {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+    background: #1e293b; color: #f8fafc; padding: 9px 16px; border-radius: 999px;
+    font-size: 12px; border: 1px solid rgba(255,255,255,.15);
+    opacity: 0; pointer-events: none; transition: opacity .2s;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="title">Tesla Android Auto</div>
+      <div class="sub">KernelSU Native Bridge • Zero VPN • Smart BT Auto</div>
+    </div>
+    <button class="btn" style="flex:0 0 auto;padding:7px 12px;font-size:12px" onclick="refreshAll()">Refresh</button>
+  </div>
+
+  <div class="card">
+    <h2>Live Status</h2>
+    <div class="grid">
+      <div class="pill"><span>Daemon</span><span id="st-run" class="badge warn">...</span></div>
+      <div class="pill"><span>AA Server :5277</span><span id="st-aa" class="badge warn">...</span></div>
+      <div class="pill"><span>Tesla BT</span><span id="st-bt" class="badge warn">...</span></div>
+      <div class="pill"><span>Hotspot</span><span id="st-hs" class="badge warn">...</span></div>
+      <div class="pill"><span>iptables NAT</span><span id="st-ipt" class="badge warn">...</span></div>
+      <div class="pill"><span>Let's Encrypt TLS</span><span id="st-cert" class="badge warn">...</span></div>
+    </div>
+    <div id="url-box" class="url-box">Tesla URL: https://aa.example.com</div>
+    <div class="btn-row">
+      <button class="btn primary" onclick="runCtl('start')">Start</button>
+      <button class="btn danger" onclick="runCtl('stop')">Stop</button>
+      <button class="btn" onclick="runCtl('restart')">Restart</button>
+      <button class="btn" onclick="runCtl('aa-reset')">Reset AA</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Smart Tesla Automation</h2>
+    <div class="field">
+      <label>Auto Start/Stop on Tesla BT</label>
+      <select id="cfg-AUTO_BT_WATCH">
+        <option value="1" selected>Enabled</option>
+        <option value="0">Disabled</option>
+      </select>
+    </div>
+    <div class="field"><label>Tesla BT Name Match</label><input id="cfg-TESLA_BT_MATCH" type="text" value="Tesla"></div>
+    <div class="field">
+      <label>Auto Hotspot (Smart Owner)</label>
+      <select id="cfg-AUTO_HOTSPOT">
+        <option value="1" selected>Enabled</option>
+        <option value="0">Disabled</option>
+      </select>
+    </div>
+    <div class="field"><label>Disconnect Grace Delay (sec)</label><input id="cfg-DISCONNECT_DELAY" type="number" min="10" max="600" value="60"></div>
+    <div class="field">
+      <label>Auto-start on Boot</label>
+      <select id="cfg-AUTO_START">
+        <option value="0" selected>Disabled</option>
+        <option value="1">Enabled</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Display &amp; Network</h2>
+    <div class="field"><label>HTTPS Domain</label><input id="cfg-DOMAIN" type="text" value="aa.example.com"></div>
+    <div class="field"><label>Virtual IP</label><input id="cfg-VIRTUAL_IP" type="text" value="3.3.3.3"></div>
+    <div class="field">
+      <label>Resolution</label>
+      <select id="cfg-RESOLUTION">
+        <option value="480p">800x480 (480p)</option>
+        <option value="720p" selected>1280x720 (720p)</option>
+        <option value="1080p">1920x1080 (1080p Max)</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>Frame Rate</label>
+      <select id="cfg-FPS">
+        <option value="30">30 FPS (Cooler)</option>
+        <option value="60" selected>60 FPS (Ryzen)</option>
+      </select>
+    </div>
+    <div class="field"><label>DPI (UI Scale)</label><input id="cfg-DPI" type="number" min="100" max="320" value="160"></div>
+    <div class="field">
+      <label>Audio Routing</label>
+      <select id="cfg-AUDIO_SINKS">
+        <option value="false" selected>Tesla Bluetooth (Recommended)</option>
+        <option value="true">AAP Audio Sink</option>
+      </select>
+    </div>
+    <div class="btn-row">
+      <button class="btn primary" onclick="saveConfig()">Save &amp; Apply</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Tesla BT Automation Log</h2>
+    <pre id="bt-logs">Loading...</pre>
+  </div>
+
+  <div class="card">
+    <h2>Daemon Logs</h2>
+    <pre id="logs">Loading...</pre>
+  </div>
+
+  <div id="toast"></div>
+
+<script>
+const CTL = '/data/adb/modules/tesla_aa_ksu/bin/ctl.sh';
+const CFG = '/data/adb/tesla_aa_ksu/config.env';
+let cbSeq = 0;
+
+function ksuExec(cmd) {
+  return new Promise((resolve, reject) => {
+    if (typeof ksu === 'undefined' || !ksu.exec) {
+      return reject(new Error('KernelSU WebUI bridge not available'));
+    }
+    const cbName = '__ksu_cb_' + (++cbSeq);
+    window[cbName] = (errno, stdout, stderr) => {
+      delete window[cbName];
+      resolve({ errno, stdout: stdout || '', stderr: stderr || '' });
+    };
+    ksu.exec(cmd, '{}', cbName);
+  });
+}
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+function setBadge(id, ok, yesText, noText) {
+  const el = document.getElementById(id);
+  el.textContent = ok ? yesText : noText;
+  el.className = 'badge ' + (ok ? 'ok' : 'err');
+}
+
+async function runCtl(action) {
+  toast(action + '...');
+  const r = await ksuExec(`sh ${CTL} ${action}`);
+  toast((r.stdout || r.stderr || 'Done').trim().slice(0, 90));
+  setTimeout(refreshAll, 500);
+}
+
+async function loadConfig() {
+  const r = await ksuExec(`cat ${CFG} 2>/dev/null`);
+  for (const line of r.stdout.split('\n')) {
+    const m = line.match(/^([A-Z0-9_]+)="?([^"]*)"?$/);
+    if (!m) continue;
+    const el = document.getElementById('cfg-' + m[1]);
+    if (el) el.value = m[2];
+  }
+}
+
+async function saveConfig() {
+  const keys = ['DOMAIN','VIRTUAL_IP','RESOLUTION','FPS','DPI','AUDIO_SINKS','AUTO_BT_WATCH','TESLA_BT_MATCH','AUTO_HOTSPOT','DISCONNECT_DELAY','AUTO_START'];
+  const lines = ['# Tesla Android Auto (KSU) Configuration', 'HTTPS_PORT="8443"', 'HTTP_PORT="8080"'];
+  for (const k of keys) {
+    const v = (document.getElementById('cfg-' + k)?.value || '').replace(/["`$\\]/g, '');
+    lines.push(`${k}="${v}"`);
+  }
+  const body = lines.join('\n');
+  await ksuExec(`mkdir -p /data/adb/tesla_aa_ksu && cat << 'EOF' > ${CFG}\n${body}\nEOF`);
+  await ksuExec(`sh ${CTL} watch-start`);
+  toast('Saved! Applying settings...');
+  const st = await ksuExec(`sh ${CTL} is-running && echo yes || echo no`);
+  if (st.stdout.trim() === 'yes') {
+    await runCtl('restart');
+  } else {
+    setTimeout(refreshAll, 400);
+  }
+}
+
+async function refreshAll() {
+  try {
+    const st = await ksuExec(`sh ${CTL} status`);
+    const kv = {};
+    for (const part of st.stdout.trim().split(/\s+/)) {
+      const idx = part.indexOf('=');
+      if (idx > 0) kv[part.slice(0, idx)] = part.slice(idx + 1);
+    }
+    setBadge('st-run', kv.running === 'true', 'Running #' + (kv.pid || ''), 'Stopped');
+    setBadge('st-aa', kv.aa_5277 === 'true', 'Listening', 'Off');
+    setBadge('st-bt', kv.tesla_bt === 'true', 'Connected', 'Disconnected');
+    setBadge('st-hs', kv.hotspot === 'true', kv.hs_owner === 'auto' ? 'ON (Auto)' : 'ON (Manual)', 'Off');
+    setBadge('st-ipt', kv.iptables === 'true', 'Active', 'Off');
+    setBadge('st-cert', kv.cert_ok === 'true', 'Installed', 'Self-Signed');
+    document.getElementById('url-box').textContent =
+      `Tesla URL: https://${kv.domain || 'aa.example.com'} • Watcher: ${kv.bt_watch === 'true' ? 'Active' : 'Off'} • ${kv.res || '720p'}@${kv.fps || '60'}fps`;
+
+    const btlg = await ksuExec(`sh ${CTL} bt-logs 20`);
+    document.getElementById('bt-logs').textContent = btlg.stdout.trim() || '(waiting for Tesla BT events...)';
+
+    const lg = await ksuExec(`sh ${CTL} logs 25`);
+    document.getElementById('logs').textContent = lg.stdout.trim() || '(no logs yet)';
+  } catch (e) {
+    document.getElementById('logs').textContent = e.message;
+  }
+}
+
+loadConfig().then(refreshAll);
+setInterval(refreshAll, 5000);
+</script>
+</body>
+</html>

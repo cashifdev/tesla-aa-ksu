@@ -1,0 +1,9 @@
+target/
+ksu-module/bin/tesla-aa-daemon
+*.zip
+*.log
+.tmp*
+.acme*
+hotspot-ctl/*.class
+hotspot-ctl/android/net/*.class
+vendor/android-auto/.git/
