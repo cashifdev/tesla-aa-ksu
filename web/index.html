@@ -3,22 +3,35 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0a0e16">
 <title>Android Auto — Tesla KSU</title>
 <style>
   :root {
-    --bg: #070a10;
-    --bar-top: #141c28;
-    --bar-bot: #0c111a;
-    --surface: rgba(255, 255, 255, .065);
-    --surface-hover: rgba(255, 255, 255, .12);
-    --border: rgba(255, 255, 255, .10);
+    --bg: #05070c;
+    --bar-a: #151c29;
+    --bar-b: #0b1019;
+    --panel: rgba(11, 16, 25, 0.96);
+    --surface: rgba(255, 255, 255, .055);
+    --surface-2: rgba(255, 255, 255, .105);
+    --border: rgba(255, 255, 255, .09);
+    --border-strong: rgba(255, 255, 255, .16);
     --accent: #38bdf8;
-    --accent-bg: rgba(56, 189, 248, .18);
+    --accent-2: #0284c7;
+    --accent-bg: rgba(56, 189, 248, .16);
     --accent-border: rgba(56, 189, 248, .55);
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --err: #ef4444;
     --text: #f8fafc;
     --muted: #94a3b8;
+    --dim: #64748b;
   }
-  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  * {
+    box-sizing: border-box; margin: 0; padding: 0;
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
   html, body {
     width: 100vw; height: 100vh; overflow: hidden;
     background: var(--bg); color: var(--text);
@@ -27,80 +40,114 @@
     display: flex; flex-direction: column;
   }
 
-  /* Tesla-OEM sleek dedicated top bar — Android Auto renders strictly BELOW this bar */
+  /* Dedicated Tesla-OEM top bar — Android Auto renders strictly BELOW this bar */
   #topbar {
-    flex: 0 0 50px;
-    height: 50px;
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 0 14px;
-    background: linear-gradient(180deg, var(--bar-top) 0%, var(--bar-bot) 100%);
-    border-bottom: 1px solid rgba(255,255,255,.09);
-    box-shadow: 0 2px 12px rgba(0,0,0,.45);
+    flex: 0 0 52px;
+    height: 52px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 0 12px;
+    background: linear-gradient(180deg, var(--bar-a) 0%, var(--bar-b) 100%);
+    border-bottom: 1px solid var(--border);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, .5);
     z-index: 40;
+    overflow: hidden;
   }
-  .bar-left, .bar-right {
-    display: flex; align-items: center; gap: 10px;
+  .bar-left {
+    display: flex; align-items: center; gap: 8px;
+    min-width: 0; flex: 1 1 auto;
+    overflow-x: auto; scrollbar-width: none;
   }
-  .status-pill {
-    display: inline-flex; align-items: center; gap: 8px;
-    height: 36px; padding: 0 14px; border-radius: 999px;
-    background: rgba(255,255,255,.05);
-    border: 1px solid rgba(255,255,255,.09);
-  }
-  .dot {
-    width: 8px; height: 8px; border-radius: 50%;
-    background: #ef4444; flex-shrink: 0;
-    transition: background .2s, box-shadow .2s;
-  }
-  .dot.warn { background: #f59e0b; box-shadow: 0 0 8px rgba(245,158,11,.5); }
-  .dot.ok { background: #22c55e; box-shadow: 0 0 9px rgba(34,197,94,.7); }
-  #bar-fps {
-    font-size: 12.5px; font-weight: 700; color: #f8fafc;
-    letter-spacing: .2px; font-variant-numeric: tabular-nums;
-  }
-  .sep { width: 1px; height: 14px; background: rgba(255,255,255,.14); }
-  #bar-meta {
-    font-size: 11.5px; color: var(--muted);
-    font-variant-numeric: tabular-nums;
+  .bar-left::-webkit-scrollbar { display: none; }
+  .bar-right {
+    display: flex; align-items: center; gap: 8px; flex: 0 0 auto;
   }
 
-  /* Tactile OEM icon buttons — wide touch targets for driving */
   .nav-group {
-    display: inline-flex; align-items: center; gap: 6px;
+    display: inline-flex; align-items: center; gap: 4px;
     padding: 3px; border-radius: 12px;
-    background: rgba(0,0,0,.28);
-    border: 1px solid rgba(255,255,255,.07);
+    background: rgba(0, 0, 0, .34);
+    border: 1px solid rgba(255, 255, 255, .07);
+    flex-shrink: 0;
   }
   .tbtn {
+    position: relative;
     display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-    height: 38px; min-width: 56px; padding: 0 16px; border-radius: 9px;
+    height: 38px; min-width: 58px; padding: 0 16px; border-radius: 9px;
     border: 1px solid transparent;
     background: transparent; color: #cbd5e1;
     font-size: 13px; font-weight: 600; cursor: pointer;
-    transition: background .15s, color .15s, border-color .15s, transform .1s;
+    flex-shrink: 0; outline: none;
+    transition: background .14s ease, color .14s ease, border-color .14s ease, transform .1s ease;
   }
-  .tbtn:hover { background: var(--surface-hover); color: #fff; }
-  .tbtn:active { transform: scale(.93); background: var(--accent-bg); color: #fff; }
+  @media (hover: hover) and (pointer: fine) {
+    .tbtn:hover { background: var(--surface-2); color: #fff; }
+  }
+  .tbtn:active { transform: scale(.94); background: var(--accent-bg); color: #fff; }
   .tbtn.active {
     background: var(--accent-bg);
     border-color: var(--accent-border);
     color: #e0f2fe;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.12);
+  }
+  .tbtn.pulse {
+    animation: btnPulse .36s ease-out;
+  }
+  @keyframes btnPulse {
+    0% { background: rgba(56, 189, 248, .38); border-color: var(--accent-border); color: #fff; }
+    100% { background: transparent; border-color: transparent; color: #cbd5e1; }
   }
   .tbtn.settings-btn {
-    height: 38px; min-width: 112px; padding: 0 18px; border-radius: 11px;
+    height: 40px; min-width: 118px; padding: 0 18px; border-radius: 11px;
     background: linear-gradient(180deg, rgba(56,189,248,.22) 0%, rgba(2,132,199,.22) 100%);
     border: 1px solid rgba(56,189,248,.38);
     color: #e0f2fe;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.14);
   }
-  .tbtn.settings-btn:hover, .tbtn.settings-btn.active {
-    background: linear-gradient(180deg, rgba(56,189,248,.38) 0%, rgba(2,132,199,.38) 100%);
-    border-color: rgba(56,189,248,.75);
-    color: #fff;
+  @media (hover: hover) and (pointer: fine) {
+    .tbtn.settings-btn:hover {
+      background: linear-gradient(180deg, rgba(56,189,248,.36) 0%, rgba(2,132,199,.36) 100%);
+      border-color: rgba(56,189,248,.75); color: #fff;
+    }
   }
-  .tbtn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .tbtn.settings-btn.active {
+    background: linear-gradient(180deg, rgba(14,165,233,.44) 0%, rgba(2,132,199,.42) 100%);
+    border-color: var(--accent); color: #fff;
+  }
+  .tbtn svg {
+    width: 20px; height: 20px;
+    fill: none; stroke: currentColor; stroke-width: 2;
+    stroke-linecap: round; stroke-linejoin: round;
+    pointer-events: none;
+  }
   .tbtn svg.solid { fill: currentColor; stroke: none; }
 
-  /* Android Auto display area strictly below topbar */
+  /* Right-side live FPS & telemetry pill */
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 9px;
+    height: 38px; padding: 0 14px; border-radius: 999px;
+    background: rgba(255, 255, 255, .048);
+    border: 1px solid var(--border);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.06);
+    white-space: nowrap;
+  }
+  .dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--err); flex-shrink: 0;
+    transition: background .25s ease, box-shadow .25s ease;
+  }
+  .dot.warn { background: var(--warn); box-shadow: 0 0 9px rgba(245,158,11,.6); }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 10px rgba(34,197,94,.75); }
+  #bar-fps {
+    font-size: 13px; font-weight: 700; color: var(--text);
+    letter-spacing: .2px; font-variant-numeric: tabular-nums;
+  }
+  .sep { width: 1px; height: 15px; background: rgba(255,255,255,.14); }
+  #bar-meta {
+    font-size: 12px; color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Android Auto stage strictly below topbar */
   #stage {
     flex: 1 1 auto; min-height: 0; width: 100%;
     position: relative;
@@ -108,57 +155,87 @@
     background: #000; overflow: hidden;
   }
   #screen {
-    display: block; background: #050507;
+    display: block; background: #040507;
     touch-action: none; cursor: pointer;
   }
 
+  /* Clean animated splash / reconnect overlay */
   #splash {
     position: absolute; inset: 0;
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
-    background: radial-gradient(circle at center, #111827 0%, #050507 75%);
-    z-index: 10; transition: opacity .2s ease;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+    background: radial-gradient(circle at 50% 42%, #111c2d 0%, #05070c 72%);
+    z-index: 10; transition: opacity .22s ease;
   }
   #splash.hidden { opacity: 0; pointer-events: none; }
-  .spinner {
-    width: 44px; height: 44px; border-radius: 50%;
-    border: 3px solid rgba(255,255,255,.15);
+  .splash-ring {
+    width: 48px; height: 48px; border-radius: 50%;
+    border: 3px solid rgba(255,255,255,.11);
     border-top-color: var(--accent);
+    border-right-color: rgba(56,189,248,.4);
     animation: spin .85s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
-  #splash-title { font-size: 20px; font-weight: 600; letter-spacing: .2px; }
-  #splash-sub { font-size: 13px; color: var(--muted); max-width: 80vw; text-align: center; }
+  #splash-title { font-size: 20px; font-weight: 700; letter-spacing: .2px; }
+  #splash-sub { font-size: 13px; color: var(--muted); max-width: 78vw; text-align: center; line-height: 1.4; }
+  #splash-hint { font-size: 11.5px; color: var(--dim); max-width: 78vw; text-align: center; }
 
-  /* Tesla-style Settings & Layout Panel */
+  /* Floating non-blocking toast */
+  #toast {
+    position: fixed; bottom: 18px; left: 50%;
+    transform: translateX(-50%) translateY(10px);
+    z-index: 60;
+    padding: 9px 18px; border-radius: 999px;
+    background: rgba(15, 23, 42, .94);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 10px 28px rgba(0,0,0,.6);
+    color: var(--text); font-size: 12.5px; font-weight: 600;
+    opacity: 0; pointer-events: none;
+    transition: opacity .18s ease, transform .18s ease;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* Tesla-OEM Settings & Layout drawer (left-anchored to match buttons) */
+  #settings-backdrop {
+    position: fixed; inset: 52px 0 0 0; z-index: 45;
+    display: none; background: rgba(0,0,0,.38);
+    backdrop-filter: blur(2px);
+  }
+  #settings-backdrop.open { display: block; }
   #settings-panel {
-    position: fixed; top: 58px; left: 14px; z-index: 50;
-    display: none; flex-direction: column; gap: 11px;
-    width: 370px; max-width: calc(100vw - 28px);
-    max-height: calc(100vh - 70px); overflow-y: auto;
-    padding: 15px; border-radius: 16px;
-    background: rgba(12, 17, 27, 0.96);
-    backdrop-filter: blur(18px);
-    border: 1px solid rgba(255,255,255,.14);
-    box-shadow: 0 20px 50px rgba(0,0,0,.78);
+    position: fixed; top: 60px; left: 12px; z-index: 50;
+    display: none; flex-direction: column; gap: 12px;
+    width: 396px; max-width: calc(100vw - 24px);
+    max-height: calc(100vh - 72px); overflow-y: auto;
+    padding: 16px; border-radius: 18px;
+    background: var(--panel);
+    backdrop-filter: blur(20px);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 24px 60px rgba(0,0,0,.82), inset 0 1px 0 rgba(255,255,255,.08);
+    touch-action: pan-y;
   }
   #settings-panel.open { display: flex; }
   .panel-header {
     display: flex; align-items: center; justify-content: space-between;
-    padding-bottom: 8px; border-bottom: 1px solid rgba(255,255,255,.09);
+    padding-bottom: 10px; border-bottom: 1px solid var(--border);
   }
-  .panel-header h3 { font-size: 15px; font-weight: 700; color: #f8fafc; }
+  .panel-header h3 { font-size: 15px; font-weight: 700; color: var(--text); }
+  .panel-sub { font-size: 11px; color: var(--dim); margin-top: 1px; }
   .sec-label {
     font-size: 10.5px; font-weight: 700; text-transform: uppercase;
-    letter-spacing: .8px; color: var(--muted); margin-top: 2px;
+    letter-spacing: .9px; color: var(--muted);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .tip {
+    font-size: 10.5px; font-weight: 500; text-transform: none;
+    letter-spacing: 0; color: var(--dim);
   }
 
-  /* 1-Tap Layout Preset Cards */
-  .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+  .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .preset-card {
     display: flex; flex-direction: column; align-items: center; gap: 4px;
-    padding: 9px 6px; border-radius: 11px;
-    background: rgba(255,255,255,.045);
-    border: 1px solid rgba(255,255,255,.10);
+    padding: 11px 6px; border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
     color: #e2e8f0; cursor: pointer; text-align: center;
     transition: background .15s, border-color .15s, transform .1s;
   }
@@ -167,63 +244,89 @@
     background: var(--accent-bg);
     border-color: var(--accent-border);
     color: #fff;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.12);
   }
   .preset-card .p-name { font-size: 12px; font-weight: 700; }
   .preset-card .p-sub { font-size: 10px; color: var(--muted); }
   .preset-card.selected .p-sub { color: #bae6fd; }
 
-  /* Segmented Control Rows */
   .row {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
   }
   .row label { font-size: 12.5px; color: #cbd5e1; font-weight: 500; }
   .seg {
-    display: inline-flex; padding: 2px; border-radius: 9px;
-    background: rgba(0,0,0,.38); border: 1px solid rgba(255,255,255,.09);
+    display: inline-flex; padding: 3px; border-radius: 10px;
+    background: rgba(0, 0, 0, .42); border: 1px solid var(--border);
   }
   .seg button {
-    padding: 6px 11px; border: none; border-radius: 7px;
+    padding: 7px 12px; border: none; border-radius: 7px;
     background: transparent; color: var(--muted);
     font-size: 12px; font-weight: 600; cursor: pointer;
-    transition: background .15s, color .15s;
+    transition: background .14s, color .14s;
   }
   .seg button.active {
-    background: #0284c7; color: #fff;
-    box-shadow: 0 2px 6px rgba(2,132,199,.4);
+    background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
+    color: #fff;
+    box-shadow: 0 2px 8px rgba(2,132,199,.45);
   }
   .row select {
-    background: #141d2d; color: #f8fafc;
-    border: 1px solid rgba(255,255,255,.14);
-    border-radius: 9px; padding: 6px 10px; font-size: 12.5px; min-width: 150px;
+    background: #141d2d; color: var(--text);
+    border: 1px solid var(--border-strong);
+    border-radius: 10px; padding: 7px 11px; font-size: 12.5px; min-width: 162px;
   }
+  .pending-banner {
+    display: none; padding: 8px 10px; border-radius: 10px;
+    background: rgba(245, 158, 11, .14); border: 1px solid rgba(245, 158, 11, .4);
+    color: #fde68a; font-size: 11.5px; font-weight: 600; text-align: center;
+  }
+  .pending-banner.show { display: block; }
   .stats-box {
-    font-size: 10.5px; color: var(--muted); line-height: 1.5;
-    font-family: ui-monospace, monospace; white-space: pre;
-    background: rgba(0,0,0,.35); padding: 7px 10px; border-radius: 9px;
+    font-size: 10.5px; color: var(--muted); line-height: 1.55;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre;
+    background: rgba(0, 0, 0, .38); padding: 9px 11px; border-radius: 10px;
     border: 1px solid rgba(255,255,255,.06);
   }
   .btn-row { display: flex; gap: 8px; margin-top: 2px; }
   .btn {
-    flex: 1; padding: 11px 10px; border-radius: 11px;
-    border: 1px solid rgba(255,255,255,.12);
-    background: rgba(255,255,255,.08); color: #f8fafc;
-    font-size: 13px; font-weight: 600; cursor: pointer;
+    flex: 1; padding: 12px 10px; border-radius: 11px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface); color: var(--text);
+    font-size: 13px; font-weight: 700; cursor: pointer;
+    transition: transform .1s, opacity .15s, background .15s;
   }
   .btn.primary {
     background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
-    border-color: #38bdf8;
-    box-shadow: 0 4px 14px rgba(14,165,233,.32);
+    border-color: var(--accent);
+    box-shadow: 0 6px 18px rgba(14,165,233,.3);
   }
-  .btn.danger { background: rgba(239,68,68,.18); border-color: rgba(239,68,68,.42); color: #fca5a5; }
-  .btn:active { transform: scale(.97); }
-  #panel-msg { font-size: 12px; color: var(--accent); min-height: 15px; text-align: center; }
+  .btn.danger {
+    background: rgba(239, 68, 68, .15);
+    border-color: rgba(239, 68, 68, .42);
+    color: #fca5a5;
+  }
+  .btn.danger.armed {
+    background: rgba(239, 68, 68, .38);
+    border-color: #ef4444;
+    color: #fff;
+  }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .btn:active:not(:disabled) { transform: scale(.97); }
+  #panel-msg { font-size: 12px; color: var(--accent); min-height: 16px; text-align: center; font-weight: 600; }
+
+  @media (max-width: 720px) {
+    .tbtn { min-width: 44px; padding: 0 11px; }
+    .tbtn.settings-btn { min-width: 46px; padding: 0 12px; }
+    .tbtn.settings-btn span { display: none; }
+    #bar-meta, .sep { display: none; }
+    .status-pill { padding: 0 11px; }
+  }
 </style>
 </head>
 <body>
 <div id="topbar">
   <div class="bar-left">
     <div class="nav-group">
-      <button class="tbtn" id="btn-home" title="Android Auto Home">
+      <button class="tbtn" id="btn-home" title="Home (Koala Mirror / AA)">
         <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>
       </button>
       <button class="tbtn" id="btn-back" title="Back">
@@ -253,7 +356,7 @@
   </div>
 
   <div class="bar-right">
-    <div class="status-pill">
+    <div class="status-pill" id="status-pill" title="Live Stream Status">
       <span id="status-dot" class="dot warn"></span>
       <span id="bar-fps">AA</span>
       <span class="sep"></span>
@@ -265,31 +368,38 @@
 <div id="stage">
   <canvas id="screen"></canvas>
   <div id="splash">
-    <div class="spinner"></div>
+    <div class="splash-ring"></div>
     <div id="splash-title">Android Auto</div>
     <div id="splash-sub">Connecting to phone...</div>
+    <div id="splash-hint">WebCodecs hardware video • Zero-VPN local link</div>
   </div>
 </div>
 
-<div id="settings-panel">
+<div id="settings-backdrop"></div>
+<div id="settings-panel" role="dialog" aria-label="Android Auto Settings">
   <div class="panel-header">
-    <h3>Android Auto Layout &amp; Quality</h3>
-    <button class="tbtn" id="btn-close-settings" style="height:26px;min-width:26px;padding:0">✕</button>
+    <div>
+      <h3>Layout &amp; Quality</h3>
+      <div class="panel-sub">Changes save directly to phone</div>
+    </div>
+    <button class="tbtn" id="btn-close-settings" style="height:34px;min-width:34px;padding:0;border-radius:9px" aria-label="Close">✕</button>
   </div>
+
+  <div id="pending-banner" class="pending-banner">Saved settings waiting for daemon restart</div>
 
   <div class="sec-label">Quick Layout Presets</div>
   <div class="presets">
     <button class="preset-card" data-preset="wide">
       <span class="p-name">Coolwalk Wide</span>
-      <span class="p-sub">Side Dock • Split</span>
+      <span class="p-sub">1080p • 175 DPI</span>
     </button>
     <button class="preset-card" data-preset="balanced">
       <span class="p-name">Balanced OEM</span>
-      <span class="p-sub">1080p • Crisp</span>
+      <span class="p-sub">1080p • 200 DPI</span>
     </button>
     <button class="preset-card" data-preset="bottom">
       <span class="p-name">Bottom Bar</span>
-      <span class="p-sub">Large Buttons</span>
+      <span class="p-sub">1080p • 250 DPI</span>
     </button>
   </div>
 
@@ -316,7 +426,10 @@
     </div>
   </div>
 
-  <div class="sec-label">Video &amp; Audio</div>
+  <div class="sec-label">
+    <span>Video &amp; Audio</span>
+    <span class="tip">30 FPS runs coolest • 1080p sharpest</span>
+  </div>
   <div class="row">
     <label>Resolution</label>
     <div class="seg" id="seg-res">
@@ -345,7 +458,7 @@
     </select>
   </div>
   <div class="row">
-    <label>Audio</label>
+    <label>Audio Routing</label>
     <div class="seg" id="seg-audio">
       <button data-val="false">Tesla BT</button>
       <button data-val="true">AAP Sink</button>
@@ -356,38 +469,45 @@
 
   <div class="btn-row">
     <button class="btn primary" id="btn-apply">Save &amp; Apply</button>
-    <button class="btn danger" id="btn-reset-aa" style="flex:0 0 96px">Reset AA</button>
+    <button class="btn danger" id="btn-reset-aa" style="flex:0 0 126px">Reset AA</button>
   </div>
   <div id="panel-msg"></div>
 </div>
+
+<div id="toast" role="status" aria-live="polite"></div>
 
 <script>
 (() => {
   const stage = document.getElementById('stage');
   const canvas = document.getElementById('screen');
-  const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+  // Double-buffered 2D canvas (avoid desynchronized tearing / stale patches on Tesla GPU)
+  const ctx = canvas.getContext('2d', { alpha: false });
   const splash = document.getElementById('splash');
+  const splashTitle = document.getElementById('splash-title');
   const splashSub = document.getElementById('splash-sub');
   const statusDot = document.getElementById('status-dot');
   const barFps = document.getElementById('bar-fps');
   const barMeta = document.getElementById('bar-meta');
   const btnSettings = document.getElementById('btn-settings');
   const settingsPanel = document.getElementById('settings-panel');
+  const settingsBackdrop = document.getElementById('settings-backdrop');
+  const pendingBanner = document.getElementById('pending-banner');
   const hudStats = document.getElementById('hud-stats');
   const panelMsg = document.getElementById('panel-msg');
+  const btnApply = document.getElementById('btn-apply');
+  const btnResetAa = document.getElementById('btn-reset-aa');
+  const toastEl = document.getElementById('toast');
 
   let fullW = 1920, fullH = 1080;
   let marginW = 0, marginH = 0;
   let activeW = 1920, activeH = 1080;
   let screenMode = 'full';
-  let aaFps = 60;
   let nightMode = false;
 
-  // Settings form state
   const cfgState = {
     resolution: '1080p',
-    fps: 60,
-    dpi: 210,
+    fps: 30,
+    dpi: 200,
     audio_sinks: false,
     left_hand: true,
     hide_clock: false,
@@ -395,11 +515,15 @@
   };
 
   let ws = null;
+  let reconnectTimer = null;
+  let reconnectAttempt = 0;
   let decoder = null;
   let decoderConfigured = false;
   let gotKeyFrame = false;
   let lastCodec = '';
+  let lastCodedW = 0, lastCodedH = 0;
   let framesDecoded = 0;
+  let decoderResets = 0;
   let fpsCounter = 0;
   let currentFps = 0;
   let bytesInSec = 0;
@@ -410,6 +534,23 @@
   let rafScheduled = false;
   let moveRafPending = false;
   let lastMovedSlot = -1;
+  let toastTimer = null;
+  let resetArmTimer = null;
+  let resetArmed = false;
+  let wakeLock = null;
+
+  function showToast(msg, ms = 2100) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms);
+  }
+
+  function pulseBtn(el) {
+    el.classList.remove('pulse');
+    void el.offsetWidth;
+    el.classList.add('pulse');
+  }
 
   function paintPendingFrame() {
     rafScheduled = false;
@@ -434,6 +575,8 @@
         splash.classList.add('hidden');
         statusDot.className = 'dot ok';
       }
+    } catch (e) {
+      console.warn('drawImage error:', e);
     } finally {
       frame.close();
     }
@@ -442,7 +585,7 @@
   function stageSize() {
     return {
       w: Math.round(stage.clientWidth || window.innerWidth),
-      h: Math.round(stage.clientHeight || (window.innerHeight - 50)),
+      h: Math.round(stage.clientHeight || Math.max(240, window.innerHeight - 52)),
     };
   }
 
@@ -453,11 +596,10 @@
       canvas.height = activeH;
     }
     if (vw > vh && screenMode !== '16_9') {
-      // Full auto-margin mode: fill 100% of #stage strictly below top bar
       canvas.style.width = vw + 'px';
       canvas.style.height = vh + 'px';
     } else {
-      const aspect = activeW / activeH;
+      const aspect = activeW / Math.max(1, activeH);
       let cw = vw;
       let ch = Math.round(vw / aspect);
       if (ch > vh) { ch = vh; cw = Math.round(vh * aspect); }
@@ -481,7 +623,13 @@
   fitCanvas();
 
   async function requestWakeLock() {
-    try { if (navigator.wakeLock) await navigator.wakeLock.request('screen'); } catch (_) {}
+    try {
+      if (!navigator.wakeLock || wakeLock) return;
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } catch (_) {
+      wakeLock = null;
+    }
   }
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
@@ -489,6 +637,7 @@
       sendViewport();
       requestKeyframe();
     } else {
+      clearAllPointers();
       resetDecoder();
     }
   });
@@ -512,7 +661,8 @@
     return 'avc1.42E028';
   }
 
-  function resetDecoder() {
+  function resetDecoder(countReset = false) {
+    if (countReset) decoderResets++;
     if (pendingFrame) {
       try { pendingFrame.close(); } catch (_) {}
       pendingFrame = null;
@@ -527,14 +677,23 @@
 
   function ensureDecoder(codecStr) {
     if (!('VideoDecoder' in window)) {
-      splashSub.textContent = 'WebCodecs VideoDecoder not supported in this browser';
+      splashTitle.textContent = 'Unsupported Browser';
+      splashSub.textContent = 'WebCodecs VideoDecoder is required (HTTPS + Chromium 94+).';
       return false;
     }
-    if (decoder && decoder.state === 'configured' && lastCodec === codecStr) {
+    if (
+      decoder &&
+      decoder.state === 'configured' &&
+      lastCodec === codecStr &&
+      lastCodedW === fullW &&
+      lastCodedH === fullH
+    ) {
       return true;
     }
-    resetDecoder();
+    resetDecoder(false);
     lastCodec = codecStr;
+    lastCodedW = fullW;
+    lastCodedH = fullH;
     try {
       decoder = new VideoDecoder({
         output: (frame) => {
@@ -549,9 +708,9 @@
         },
         error: (err) => {
           console.error('VideoDecoder error:', err);
-          resetDecoder();
+          resetDecoder(true);
           requestKeyframe();
-        }
+        },
       });
       decoder.configure({
         codec: codecStr,
@@ -571,7 +730,7 @@
 
   function requestKeyframe() {
     const now = performance.now();
-    if (now - lastKfReq < 600) return;
+    if (now - lastKfReq < 650) return;
     lastKfReq = now;
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: 'keyframe' }));
@@ -591,7 +750,15 @@
 
     if (kind === 0x01) {
       const codec = extractCodecFromAnnexB(payload);
-      ensureDecoder(codec);
+      if (
+        !decoder ||
+        decoder.state !== 'configured' ||
+        lastCodec !== codec ||
+        lastCodedW !== fullW ||
+        lastCodedH !== fullH
+      ) {
+        ensureDecoder(codec);
+      }
       return;
     }
 
@@ -614,9 +781,10 @@
       gotKeyFrame = true;
     }
 
-    if (!isKey && decoder.decodeQueueSize > 3) return;
-    if (decoder.decodeQueueSize > 8) {
-      resetDecoder();
+    // NEVER drop an isolated H.264 delta (P-) frame while keeping subsequent deltas!
+    // Dropping one P-frame corrupts reference frames -> pixelated tears / stale ghosting.
+    if (decoder.decodeQueueSize > 18) {
+      resetDecoder(true);
       requestKeyframe();
       return;
     }
@@ -629,21 +797,35 @@
       }));
     } catch (e) {
       console.warn('decode chunk error:', e);
-      resetDecoder();
+      resetDecoder(true);
       requestKeyframe();
     }
   }
 
+  function scheduleReconnect() {
+    clearTimeout(reconnectTimer);
+    const delay = Math.min(3000, 400 + reconnectAttempt * 350);
+    reconnectAttempt++;
+    reconnectTimer = setTimeout(connectWS, delay);
+  }
+
   function connectWS() {
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${proto}//${location.host}/ws`;
     statusDot.className = 'dot warn';
-    splashSub.textContent = 'Connecting to Android Auto stream...';
+    splashTitle.textContent = 'Android Auto';
+    splashSub.textContent = reconnectAttempt > 0
+      ? `Reconnecting (attempt ${reconnectAttempt + 1})...`
+      : 'Connecting to phone...';
 
     ws = new WebSocket(url);
     ws.binaryType = 'arraybuffer';
 
     ws.onopen = () => {
+      reconnectAttempt = 0;
       statusDot.className = 'dot warn';
       splashSub.textContent = 'Connected — starting video...';
       sendViewport();
@@ -661,7 +843,6 @@
             activeW = msg.activeW || (fullW - marginW);
             activeH = msg.activeH || (fullH - marginH);
             screenMode = msg.screenMode || 'full';
-            aaFps = msg.fps || 60;
             if (typeof msg.nightMode === 'boolean') {
               nightMode = msg.nightMode;
               document.getElementById('btn-night').classList.toggle('active', nightMode);
@@ -669,6 +850,8 @@
             fitCanvas();
             if (!msg.aaConnected) {
               splashSub.textContent = 'Starting Android Auto...';
+            } else if (framesDecoded === 0) {
+              splashSub.textContent = 'Waiting for first keyframe...';
             }
           }
         } catch (_) {}
@@ -678,28 +861,32 @@
     };
 
     ws.onclose = () => {
+      ws = null;
+      clearAllPointers();
       statusDot.className = 'dot';
-      resetDecoder();
+      resetDecoder(false);
       framesDecoded = 0;
       splash.classList.remove('hidden');
-      splashSub.textContent = 'Reconnecting...';
-      setTimeout(connectWS, 400);
+      splashTitle.textContent = 'Reconnecting...';
+      splashSub.textContent = 'Waiting for phone stream...';
+      barFps.textContent = 'OFFLINE';
+      scheduleReconnect();
     };
 
     ws.onerror = () => {
-      try { ws.close(); } catch (_) {}
+      try { ws?.close(); } catch (_) {}
     };
   }
   connectWS();
 
-  // Multi-touch + mouse bridge with 60Hz pointermove coalescing
+  // Multi-touch + mouse bridge with 60Hz pointermove coalescing & lostpointercapture safety
   const activePointers = new Map();
   const rawToSlot = new Map();
 
   function mapCoords(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
-    const nx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    const ny = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    const nx = rect.width > 0 ? Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) : 0;
+    const ny = rect.height > 0 ? Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)) : 0;
     return {
       x: Math.round(nx * (activeW - 1)),
       y: Math.round(ny * (activeH - 1)),
@@ -729,6 +916,16 @@
     ws.send(buf.buffer);
   }
 
+  function clearAllPointers() {
+    if (activePointers.size > 0) {
+      const firstId = activePointers.keys().next().value;
+      sendTouch(1, firstId);
+    }
+    activePointers.clear();
+    rawToSlot.clear();
+    lastMovedSlot = -1;
+  }
+
   function allocSlot(rawId) {
     if (rawToSlot.has(rawId)) return rawToSlot.get(rawId);
     for (let s = 0; s < 10; s++) {
@@ -741,12 +938,9 @@
   }
 
   canvas.addEventListener('pointerdown', (e) => {
-    if (settingsPanel.classList.contains('open')) {
-      settingsPanel.classList.remove('open');
-      btnSettings.classList.remove('active');
-    }
+    if (settingsPanel.classList.contains('open')) closeSettings();
     e.preventDefault();
-    canvas.setPointerCapture(e.pointerId);
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     const slot = allocSlot(e.pointerId);
     const isFirst = activePointers.size === 0;
     activePointers.set(slot, mapCoords(e.clientX, e.clientY));
@@ -779,11 +973,13 @@
     sendTouch(isLast ? 1 : 6, slot);
     activePointers.delete(slot);
     rawToSlot.delete(e.pointerId);
+    if (activePointers.size === 0) lastMovedSlot = -1;
   }
   canvas.addEventListener('pointerup', handlePointerEnd);
   canvas.addEventListener('pointercancel', handlePointerEnd);
+  canvas.addEventListener('lostpointercapture', handlePointerEnd);
 
-  // Segmented control helper
+  // Settings drawer controls
   function bindSeg(id, key, parseFn) {
     const el = document.getElementById(id);
     el.querySelectorAll('button').forEach((b) => {
@@ -805,23 +1001,12 @@
     syncSettingsUI();
   };
 
-  // 1-Tap Layout Presets
   document.querySelectorAll('.preset-card').forEach((card) => {
     card.onclick = () => {
       const p = card.dataset.preset;
-      if (p === 'wide') {
-        cfgState.resolution = '1080p';
-        cfgState.dpi = 175;
-        cfgState.screen_mode = 'full';
-      } else if (p === 'balanced') {
-        cfgState.resolution = '1080p';
-        cfgState.dpi = 200;
-        cfgState.screen_mode = 'full';
-      } else if (p === 'bottom') {
-        cfgState.resolution = '1080p';
-        cfgState.dpi = 250;
-        cfgState.screen_mode = 'full';
-      }
+      cfgState.resolution = '1080p';
+      cfgState.screen_mode = 'full';
+      cfgState.dpi = p === 'wide' ? 175 : p === 'balanced' ? 200 : 250;
       syncSettingsUI();
     };
   });
@@ -843,12 +1028,12 @@
     const dpiStr = String(cfgState.dpi);
     if (!Array.from(dpiSel.options).some((o) => o.value === dpiStr)) {
       const opt = document.createElement('option');
-      opt.value = dpiStr; opt.textContent = dpiStr + ' (Custom)';
+      opt.value = dpiStr;
+      opt.textContent = `${dpiStr} (Custom)`;
       dpiSel.appendChild(opt);
     }
     dpiSel.value = dpiStr;
 
-    // Highlight matching preset card
     document.querySelectorAll('.preset-card').forEach((card) => {
       const p = card.dataset.preset;
       const match =
@@ -859,71 +1044,149 @@
     });
   }
 
+  function disarmResetAa() {
+    resetArmed = false;
+    clearTimeout(resetArmTimer);
+    btnResetAa.classList.remove('armed');
+    btnResetAa.textContent = 'Reset AA';
+  }
+
   async function loadSettings() {
+    panelMsg.textContent = '';
     try {
-      const r = await fetch('/api/config');
+      const r = await fetch('/api/config', { cache: 'no-store' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const c = await r.json();
       cfgState.resolution = c.resolution || '1080p';
-      cfgState.fps = Number(c.fps || 60);
+      cfgState.fps = Number(c.fps || 30);
       cfgState.dpi = Number(c.dpi || 200);
       cfgState.audio_sinks = !!c.audio_sinks;
       cfgState.left_hand = c.left_hand !== false;
       cfgState.hide_clock = !!c.hide_clock;
       cfgState.screen_mode = c.screen_mode || 'full';
+      pendingBanner.classList.toggle('show', !!c.pending_restart);
       syncSettingsUI();
-    } catch (_) {}
+    } catch (e) {
+      panelMsg.textContent = 'Failed to load settings: ' + e.message;
+    }
   }
 
-  function toggleSettings() {
-    const open = settingsPanel.classList.toggle('open');
-    btnSettings.classList.toggle('active', open);
-    panelMsg.textContent = '';
-    if (open) loadSettings();
+  function openSettings() {
+    settingsPanel.classList.add('open');
+    settingsBackdrop.classList.add('open');
+    btnSettings.classList.add('active');
+    disarmResetAa();
+    loadSettings();
   }
 
-  btnSettings.onclick = toggleSettings;
-  document.getElementById('btn-close-settings').onclick = toggleSettings;
+  function closeSettings() {
+    settingsPanel.classList.remove('open');
+    settingsBackdrop.classList.remove('open');
+    btnSettings.classList.remove('active');
+    disarmResetAa();
+  }
 
-  document.getElementById('btn-apply').onclick = async () => {
-    panelMsg.textContent = 'Applying layout & restarting...';
+  btnSettings.onclick = () => settingsPanel.classList.contains('open') ? closeSettings() : openSettings();
+  settingsBackdrop.onclick = closeSettings;
+  document.getElementById('btn-close-settings').onclick = closeSettings;
+
+  btnApply.onclick = async () => {
+    btnApply.disabled = true;
+    panelMsg.textContent = 'Saving & applying...';
     try {
-      await fetch('/api/config', {
+      const r = await fetch('/api/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(cfgState),
       });
-      settingsPanel.classList.remove('open');
-      btnSettings.classList.remove('active');
+      const res = await r.json().catch(() => ({}));
+      if (!r.ok || res.ok === false) {
+        throw new Error(res.error || `HTTP ${r.status}`);
+      }
+      closeSettings();
+      showToast('Settings saved — restarting stream...');
     } catch (e) {
       panelMsg.textContent = 'Error: ' + e.message;
+    } finally {
+      btnApply.disabled = false;
     }
   };
 
-  document.getElementById('btn-reset-aa').onclick = async () => {
+  // Two-tap confirmation so Reset AA is never accidentally hit while driving
+  btnResetAa.onclick = async () => {
+    if (!resetArmed) {
+      resetArmed = true;
+      btnResetAa.classList.add('armed');
+      btnResetAa.textContent = 'Confirm?';
+      panelMsg.textContent = 'Tap again to restart Android Auto';
+      clearTimeout(resetArmTimer);
+      resetArmTimer = setTimeout(() => {
+        disarmResetAa();
+        panelMsg.textContent = '';
+      }, 3500);
+      return;
+    }
+    disarmResetAa();
+    btnResetAa.disabled = true;
     panelMsg.textContent = 'Resetting Android Auto...';
     try {
-      await fetch('/api/reset-aa', { method: 'POST' });
-      settingsPanel.classList.remove('open');
-      btnSettings.classList.remove('active');
-    } catch (_) {}
+      const r = await fetch('/api/reset-aa', { method: 'POST' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      closeSettings();
+      showToast('Resetting Android Auto...');
+    } catch (e) {
+      panelMsg.textContent = 'Reset failed: ' + e.message;
+    } finally {
+      btnResetAa.disabled = false;
+    }
   };
 
-  document.getElementById('btn-home').onclick = () => ws?.send(JSON.stringify({ type: 'key', code: 3 }));
-  document.getElementById('btn-back').onclick = () => ws?.send(JSON.stringify({ type: 'key', code: 4 }));
-  document.getElementById('btn-voice').onclick = () => ws?.send(JSON.stringify({ type: 'key', code: 84 }));
-  document.getElementById('btn-night').onclick = () => {
-    nightMode = !nightMode;
-    document.getElementById('btn-night').classList.toggle('active', nightMode);
-    ws?.send(JSON.stringify({ type: 'night', enabled: nightMode }));
+  function sendJson(obj, btn, toastMsg) {
+    if (btn) pulseBtn(btn);
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      showToast('Not connected');
+      return false;
+    }
+    ws.send(JSON.stringify(obj));
+    if (toastMsg) showToast(toastMsg, 1200);
+    return true;
+  }
+
+  const btnHome = document.getElementById('btn-home');
+  const btnBack = document.getElementById('btn-back');
+  const btnVoice = document.getElementById('btn-voice');
+  const btnNight = document.getElementById('btn-night');
+  const btnKf = document.getElementById('btn-kf');
+  const btnFs = document.getElementById('btn-fs');
+
+  btnHome.onclick = () => sendJson({ type: 'smart_home' }, btnHome);
+  btnBack.onclick = () => sendJson({ type: 'key', code: 4 }, btnBack);
+  btnVoice.onclick = () => sendJson({ type: 'key', code: 84 }, btnVoice, 'Voice Assistant');
+  btnNight.onclick = () => {
+    const next = !nightMode;
+    if (sendJson({ type: 'night', enabled: next })) {
+      nightMode = next;
+      btnNight.classList.toggle('active', nightMode);
+      showToast(nightMode ? 'Night mode ON' : 'Day mode ON', 1400);
+    }
   };
-  document.getElementById('btn-kf').onclick = () => {
-    resetDecoder();
+  btnKf.onclick = () => {
+    pulseBtn(btnKf);
+    resetDecoder(false);
     requestKeyframe();
+    showToast('Refreshing video frame...', 1200);
   };
-  document.getElementById('btn-fs').onclick = () => {
-    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
-    else document.exitFullscreen?.();
+  btnFs.onclick = () => {
+    pulseBtn(btnFs);
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
   };
+  document.addEventListener('fullscreenchange', () => {
+    btnFs.classList.toggle('active', !!document.fullscreenElement);
+  });
 
   setInterval(() => {
     currentFps = fpsCounter;
@@ -931,12 +1194,17 @@
     currentKbps = Math.round((bytesInSec * 8) / 1000);
     bytesInSec = 0;
     const { w: sw, h: sh } = stageSize();
-    barFps.textContent = currentFps > 0 ? `${currentFps} FPS` : 'AA';
     const bw = currentKbps >= 1000 ? `${(currentKbps / 1000).toFixed(1)} Mbps` : `${currentKbps} kbps`;
-    barMeta.textContent = `${activeW}×${activeH} • ${bw}`;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      barFps.textContent = currentFps > 0 ? `${currentFps} FPS` : 'AA';
+      barMeta.textContent = `${activeW}×${activeH} • ${bw}`;
+    } else {
+      barMeta.textContent = 'Offline';
+    }
     hudStats.textContent =
-      `Stage: ${sw}x${sh} | AA: ${activeW}x${activeH} (m:${marginW}x${marginH})\n` +
-      `FPS: ${currentFps} | ${bw} (${lastCodec || '—'}) | Queue: ${decoder ? decoder.decodeQueueSize : 0}`;
+      `Stage: ${sw}×${sh} | AA: ${activeW}×${activeH} (m: ${marginW}×${marginH})\n` +
+      `FPS: ${currentFps} | ${bw} | Codec: ${lastCodec || '—'}\n` +
+      `Queue: ${decoder ? decoder.decodeQueueSize : 0} | Frames: ${framesDecoded} | Resets: ${decoderResets}`;
   }, 1000);
 })();
 </script>

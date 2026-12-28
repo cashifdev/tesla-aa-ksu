@@ -125,7 +125,7 @@ impl ChannelHandlerTrait for VideoChannelHandler {
                 }
                 AvChannelMessage::SetupRequest(_chan, _m) => {
                     let mut m2 = Wifi::AVChannelSetupResponse::new();
-                    m2.set_max_unacked(2);
+                    m2.set_max_unacked(6);
                     m2.set_media_status(Wifi::avchannel_setup_status::Enum::OK);
                     m2.configs.push(0);
                     stream

@@ -7,27 +7,53 @@ SUP_PID_FILE="$DATA_DIR/supervisor.pid"
 WATCH_PID_FILE="$DATA_DIR/bt_watch.pid"
 WANT_FILE="$DATA_DIR/want_running"
 HOTSPOT_BY_US="$DATA_DIR/hotspot_by_us"
+LOCK_DIR="$DATA_DIR/ctl.lock"
 LOG_FILE="$DATA_DIR/logs/daemon.log"
 BT_LOG_FILE="$DATA_DIR/logs/bt_watch.log"
 DAEMON="$MODDIR/bin/tesla-aa-daemon"
 HOTSPOT_DEX="$MODDIR/bin/HotspotCtl.dex"
 WAKELOCK_NAME="tesla_aa_ksu"
+AA_SERVICE="com.google.android.projection.gearhead/com.google.android.projection.gearhead.companion.DeveloperHeadUnitNetworkService"
 
 mkdir -p "$DATA_DIR/certs" "$DATA_DIR/logs"
 [ -f "$CFG" ] && . "$CFG"
 
-DOMAIN="${DOMAIN:-aa.example.com}"
-VIRTUAL_IP="${VIRTUAL_IP:-3.3.3.3}"
-HTTPS_PORT="${HTTPS_PORT:-8443}"
-HTTP_PORT="${HTTP_PORT:-8080}"
-RESOLUTION="${RESOLUTION:-720p}"
-FPS="${FPS:-60}"
-DPI="${DPI:-160}"
-AUDIO_SINKS="${AUDIO_SINKS:-false}"
-AUTO_BT_WATCH="${AUTO_BT_WATCH:-1}"
-TESLA_BT_MATCH="${TESLA_BT_MATCH:-Tesla}"
-AUTO_HOTSPOT="${AUTO_HOTSPOT:-1}"
-DISCONNECT_DELAY="${DISCONNECT_DELAY:-60}"
+# Return $1 if it is a non-negative integer, otherwise $2 (guards every arithmetic test)
+num_or() {
+  case "$1" in
+    ''|*[!0-9]*) echo "$2" ;;
+    *) echo "$1" ;;
+  esac
+}
+
+# Normalize a boolean-ish config value to true/false with a default
+bool_or() {
+  case "$1" in
+    true|1) echo "true" ;;
+    false|0) echo "false" ;;
+    *) echo "$2" ;;
+  esac
+}
+
+load_defaults() {
+  DOMAIN="${DOMAIN:-aa.example.com}"
+  VIRTUAL_IP="${VIRTUAL_IP:-3.3.3.3}"
+  HTTPS_PORT="$(num_or "$HTTPS_PORT" 8443)"
+  HTTP_PORT="$(num_or "$HTTP_PORT" 8080)"
+  RESOLUTION="${RESOLUTION:-720p}"
+  FPS="$(num_or "$FPS" 60)"
+  DPI="$(num_or "$DPI" 160)"
+  AUDIO_SINKS="$(bool_or "$AUDIO_SINKS" false)"
+  LEFT_HAND="$(bool_or "$LEFT_HAND" true)"
+  HIDE_CLOCK="$(bool_or "$HIDE_CLOCK" false)"
+  NIGHT_MODE="$(bool_or "$NIGHT_MODE" false)"
+  case "$SCREEN_MODE" in 16_9) ;; *) SCREEN_MODE="full" ;; esac
+  AUTO_BT_WATCH="${AUTO_BT_WATCH:-1}"
+  TESLA_BT_MATCH="${TESLA_BT_MATCH:-Tesla}"
+  AUTO_HOTSPOT="${AUTO_HOTSPOT:-1}"
+  DISCONNECT_DELAY="$(num_or "$DISCONNECT_DELAY" 60)"
+}
+load_defaults
 
 # Escape caller's app cgroup (e.g. KernelSU Manager) so Android/OnePlus never SIGKILLs or freezes us
 detach_pid() {
@@ -51,6 +77,57 @@ wakelock_on() {
 
 wakelock_off() {
   [ -w /sys/power/wake_unlock ] && echo "$WAKELOCK_NAME" > /sys/power/wake_unlock 2>/dev/null || true
+}
+
+# Atomic lock using mkdir so bt_watch / WebUI / action.sh never race on start/stop.
+# The holder PID is recorded so a lock left by a killed process is broken immediately;
+# a live holder is waited for up to 20s (do_start can legitimately take ~6-8s).
+acquire_lock() {
+  i=0
+  while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+    HOLDER="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
+    if [ -n "$HOLDER" ] && ! kill -0 "$HOLDER" 2>/dev/null; then
+      rm -rf "$LOCK_DIR" 2>/dev/null
+    elif [ "$i" -ge 100 ]; then
+      echo "WARN: breaking stale ctl.lock (holder=${HOLDER:-unknown})" >&2
+      rm -rf "$LOCK_DIR" 2>/dev/null
+      mkdir "$LOCK_DIR" 2>/dev/null
+      break
+    fi
+    sleep 0.2
+    i=$((i + 1))
+  done
+  echo "$$" > "$LOCK_DIR/pid" 2>/dev/null
+}
+
+release_lock() {
+  # Only release a lock we own (never delete a lock re-acquired by someone else)
+  [ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" = "$$" ] && rm -rf "$LOCK_DIR" 2>/dev/null
+  true
+}
+
+# Trim a log in place (keeps the inode, so processes with an O_APPEND fd keep logging)
+trim_log() {
+  F="$1"; MAX="$2"; KEEP="$3"
+  [ -f "$F" ] || return 0
+  SZ="$(wc -c < "$F" 2>/dev/null)"
+  SZ="$(num_or "$SZ" 0)"
+  if [ "$SZ" -gt "$MAX" ]; then
+    tail -n "$KEEP" "$F" > "$F.tmp" 2>/dev/null && cat "$F.tmp" > "$F"
+    rm -f "$F.tmp"
+  fi
+}
+
+# Kill every process matching an exact regex on cmdline (excluding self and parent shell)
+kill_by_cmdline() {
+  PATTERN="$1"
+  SIG="${2:--TERM}"
+  for P in $(pgrep -f "$PATTERN" 2>/dev/null); do
+    if [ "$P" = "$$" ] || [ "$P" = "$PPID" ]; then
+      continue
+    fi
+    kill "$SIG" "$P" 2>/dev/null || true
+  done
 }
 
 is_running() {
@@ -90,6 +167,12 @@ hotspot_off() {
     return $?
   fi
   return 1
+}
+
+# Battery temperature in tenths of °C (e.g. 365 = 36.5°C); empty if unknown
+battery_temp_dc() {
+  T="$(dumpsys battery 2>/dev/null | awk '/temperature:/{print $2; exit}')"
+  case "$T" in ''|*[!0-9]*) echo "" ;; *) echo "$T" ;; esac
 }
 
 # Accurate, battery-friendly Tesla Bluetooth detector (early-exits on STATE_DISCONNECTED or line 1800)
@@ -147,19 +230,19 @@ is_tesla_bt_connected() {
 }
 
 iptables_off() {
-  iptables -t nat -D PREROUTING -d "$VIRTUAL_IP" -p tcp --dport 443 -j REDIRECT --to-ports "$HTTPS_PORT" 2>/dev/null
-  iptables -t nat -D OUTPUT -d "$VIRTUAL_IP" -p tcp --dport 443 -j REDIRECT --to-ports "$HTTPS_PORT" 2>/dev/null
-  iptables -D INPUT -p tcp --dport "$HTTPS_PORT" -j ACCEPT 2>/dev/null
+  iptables -w 5 -t nat -D PREROUTING -d "$VIRTUAL_IP" -p tcp --dport 443 -j REDIRECT --to-ports "$HTTPS_PORT" 2>/dev/null
+  iptables -w 5 -t nat -D OUTPUT -d "$VIRTUAL_IP" -p tcp --dport 443 -j REDIRECT --to-ports "$HTTPS_PORT" 2>/dev/null
+  iptables -w 5 -D INPUT -p tcp --dport "$HTTPS_PORT" -j ACCEPT 2>/dev/null
   true
 }
 
 iptables_ensure() {
-  iptables -t nat -C PREROUTING -d "$VIRTUAL_IP" -p tcp --dport 443 -j REDIRECT --to-ports "$HTTPS_PORT" 2>/dev/null \
-    || iptables -t nat -I PREROUTING 1 -d "$VIRTUAL_IP" -p tcp --dport 443 -j REDIRECT --to-ports "$HTTPS_PORT"
-  iptables -t nat -C OUTPUT -d "$VIRTUAL_IP" -p tcp --dport 443 -j REDIRECT --to-ports "$HTTPS_PORT" 2>/dev/null \
-    || iptables -t nat -I OUTPUT 1 -d "$VIRTUAL_IP" -p tcp --dport 443 -j REDIRECT --to-ports "$HTTPS_PORT"
-  iptables -C INPUT -p tcp --dport "$HTTPS_PORT" -j ACCEPT 2>/dev/null \
-    || iptables -I INPUT 1 -p tcp --dport "$HTTPS_PORT" -j ACCEPT
+  iptables -w 5 -t nat -C PREROUTING -d "$VIRTUAL_IP" -p tcp --dport 443 -j REDIRECT --to-ports "$HTTPS_PORT" 2>/dev/null \
+    || iptables -w 5 -t nat -I PREROUTING 1 -d "$VIRTUAL_IP" -p tcp --dport 443 -j REDIRECT --to-ports "$HTTPS_PORT"
+  iptables -w 5 -t nat -C OUTPUT -d "$VIRTUAL_IP" -p tcp --dport 443 -j REDIRECT --to-ports "$HTTPS_PORT" 2>/dev/null \
+    || iptables -w 5 -t nat -I OUTPUT 1 -d "$VIRTUAL_IP" -p tcp --dport 443 -j REDIRECT --to-ports "$HTTPS_PORT"
+  iptables -w 5 -C INPUT -p tcp --dport "$HTTPS_PORT" -j ACCEPT 2>/dev/null \
+    || iptables -w 5 -I INPUT 1 -p tcp --dport "$HTTPS_PORT" -j ACCEPT
 }
 
 iptables_on() {
@@ -167,15 +250,19 @@ iptables_on() {
   iptables_ensure
 }
 
+aa_port_open() {
+  grep -qi ":149D " /proc/net/tcp /proc/net/tcp6 2>/dev/null
+}
+
 start_aa_server() {
-  if ! grep -qi ":149D " /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
-    am start-foreground-service -n com.google.android.projection.gearhead/com.google.android.projection.gearhead.companion.DeveloperHeadUnitNetworkService >/dev/null 2>&1 \
-      || am startservice -n com.google.android.projection.gearhead/com.google.android.projection.gearhead.companion.DeveloperHeadUnitNetworkService >/dev/null 2>&1 \
+  if ! aa_port_open; then
+    am start-foreground-service -n "$AA_SERVICE" >/dev/null 2>&1 \
+      || am startservice -n "$AA_SERVICE" >/dev/null 2>&1 \
       || true
     # Wait up to 2s in 200ms steps instead of blind long sleep
     i=0
     while [ "$i" -lt 10 ]; do
-      grep -qi ":149D " /proc/net/tcp /proc/net/tcp6 2>/dev/null && break
+      aa_port_open && break
       sleep 0.2
       i=$((i + 1))
     done
@@ -183,7 +270,7 @@ start_aa_server() {
 }
 
 stop_aa_server() {
-  am stopservice -n com.google.android.projection.gearhead/com.google.android.projection.gearhead.companion.DeveloperHeadUnitNetworkService >/dev/null 2>&1 || true
+  am stopservice -n "$AA_SERVICE" >/dev/null 2>&1 || true
   sleep 1
   # Free lingering Android Auto projection/car background RAM (~600 MB) cleanly on car exit
   am force-stop com.google.android.projection.gearhead >/dev/null 2>&1 || true
@@ -192,26 +279,16 @@ stop_aa_server() {
 reset_aa_server() {
   am force-stop com.google.android.projection.gearhead >/dev/null 2>&1 || true
   sleep 1
-  am start-foreground-service -n com.google.android.projection.gearhead/com.google.android.projection.gearhead.companion.DeveloperHeadUnitNetworkService >/dev/null 2>&1 \
-    || am startservice -n com.google.android.projection.gearhead/com.google.android.projection.gearhead.companion.DeveloperHeadUnitNetworkService >/dev/null 2>&1 \
+  am start-foreground-service -n "$AA_SERVICE" >/dev/null 2>&1 \
+    || am startservice -n "$AA_SERVICE" >/dev/null 2>&1 \
     || true
   sleep 1
 }
 
+# Runs the daemon in the foreground of the supervisor; returns the daemon's exit code
 launch_daemon_once() {
   [ -f "$CFG" ] && . "$CFG"
-  DOMAIN="${DOMAIN:-aa.example.com}"
-  VIRTUAL_IP="${VIRTUAL_IP:-3.3.3.3}"
-  HTTPS_PORT="${HTTPS_PORT:-8443}"
-  HTTP_PORT="${HTTP_PORT:-8080}"
-  RESOLUTION="${RESOLUTION:-720p}"
-  FPS="${FPS:-60}"
-  DPI="${DPI:-160}"
-  AUDIO_SINKS="${AUDIO_SINKS:-false}"
-  LEFT_HAND="${LEFT_HAND:-true}"
-  HIDE_CLOCK="${HIDE_CLOCK:-false}"
-  SCREEN_MODE="${SCREEN_MODE:-full}"
-  NIGHT_MODE="${NIGHT_MODE:-false}"
+  load_defaults
 
   CERT_ARGS=""
   if [ -f "$DATA_DIR/certs/fullchain.pem" ] && [ -f "$DATA_DIR/certs/privkey.pem" ]; then
@@ -219,21 +296,11 @@ launch_daemon_once() {
   fi
 
   AUDIO_ARG=""
-  if [ "$AUDIO_SINKS" = "true" ] || [ "$AUDIO_SINKS" = "1" ]; then
-    AUDIO_ARG="--audio-sinks"
-  fi
-
-  LH_VAL="true"
-  [ "$LEFT_HAND" = "false" ] || [ "$LEFT_HAND" = "0" ] && LH_VAL="false"
-  HC_VAL="false"
-  [ "$HIDE_CLOCK" = "true" ] || [ "$HIDE_CLOCK" = "1" ] && HC_VAL="true"
-  SM_VAL="full"
-  [ "$SCREEN_MODE" = "16_9" ] && SM_VAL="16_9"
-  NM_VAL="false"
-  [ "$NIGHT_MODE" = "true" ] || [ "$NIGHT_MODE" = "1" ] && NM_VAL="true"
+  [ "$AUDIO_SINKS" = "true" ] && AUDIO_ARG="--audio-sinks"
 
   echo "=== Starting tesla-aa-daemon $(date) ===" >> "$LOG_FILE"
-  RUST_LOG="warn,tesla_aa_daemon=info" "$DAEMON" \
+  # shellcheck disable=SC2086
+  RUST_LOG="warn,tesla_aa_daemon=info,android_auto::mediastatus=off" "$DAEMON" \
     --aa-addr 127.0.0.1:5277 \
     --https-listen "0.0.0.0:$HTTPS_PORT" \
     --http-listen "127.0.0.1:$HTTP_PORT" \
@@ -241,10 +308,10 @@ launch_daemon_once() {
     --resolution "$RESOLUTION" \
     --fps "$FPS" \
     --dpi "$DPI" \
-    --left-hand "$LH_VAL" \
-    --hide-clock "$HC_VAL" \
-    --screen-mode "$SM_VAL" \
-    --night-mode "$NM_VAL" \
+    --left-hand "$LEFT_HAND" \
+    --hide-clock "$HIDE_CLOCK" \
+    --screen-mode "$SCREEN_MODE" \
+    --night-mode "$NIGHT_MODE" \
     $CERT_ARGS \
     $AUDIO_ARG \
     </dev/null >> "$LOG_FILE" 2>&1 &
@@ -258,40 +325,69 @@ launch_daemon_once() {
     echo "=== Auto-resetting Android Auto Head Unit Server after handshake timeout ===" >> "$LOG_FILE"
     reset_aa_server
   fi
+  return "$RC"
 }
 
 run_supervisor() {
+  # Single-instance guard: never run two supervisors side by side
+  if sup_running && [ "$SPID" != "$$" ]; then
+    exit 0
+  fi
   detach_pid $$
   echo $$ > "$SUP_PID_FILE"
   wakelock_on
+  FAST_FAILS=0
   while [ -f "$WANT_FILE" ]; do
-    if [ -f "$LOG_FILE" ] && [ "$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)" -gt 262144 ]; then
-      tail -n 100 "$LOG_FILE" > "$LOG_FILE.tmp" && mv "$LOG_FILE.tmp" "$LOG_FILE"
-    fi
+    trim_log "$LOG_FILE" 262144 150
     start_aa_server
     iptables_ensure
+    T0="$(date +%s)"
     launch_daemon_once
-    [ -f "$WANT_FILE" ] && sleep 0.3
+    RC=$?
+    [ -f "$WANT_FILE" ] || break
+    RAN=$(( $(date +%s) - T0 ))
+    if [ "$RC" -eq 0 ] || [ "$RC" -eq 42 ]; then
+      # Intentional restart (config apply / viewport adapt / AA reset): proven 1.5s settle delay
+      FAST_FAILS=0
+      sleep 1.5
+    elif [ "$RAN" -lt 5 ]; then
+      # Crash loop protection: back off 1.5s, 3s, 4.5s ... capped at 12s
+      FAST_FAILS=$((FAST_FAILS + 1))
+      DELAY=$((FAST_FAILS * 15))
+      [ "$DELAY" -gt 120 ] && DELAY=120
+      echo "=== Fast failure #$FAST_FAILS (rc=$RC after ${RAN}s) -> backing off $((DELAY / 10)).$((DELAY % 10))s ===" >> "$LOG_FILE"
+      sleep "$((DELAY / 10)).$((DELAY % 10))"
+    else
+      FAST_FAILS=0
+      sleep 1.5
+    fi
   done
   rm -f "$SUP_PID_FILE" "$PID_FILE"
   wakelock_off
 }
 
 do_start() {
+  acquire_lock
   touch "$WANT_FILE"
   start_aa_server
   iptables_on
 
   if is_running && sup_running; then
     echo "Already running (pid $(cat "$PID_FILE"))"
+    release_lock
     return 0
   fi
 
-  if is_running && ! sup_running; then
-    kill "$(cat "$PID_FILE")" 2>/dev/null || true
-    sleep 1
-  fi
+  # Clean any orphan daemon or duplicate supervisor before spawning a single clean pair
+  pkill -TERM -x tesla-aa-daemon 2>/dev/null || true
+  kill_by_cmdline "/ctl\.sh _supervise$" -TERM
+  sleep 0.5
+  pkill -KILL -x tesla-aa-daemon 2>/dev/null || true
+  kill_by_cmdline "/ctl\.sh _supervise$" -KILL
+  rm -f "$PID_FILE" "$SUP_PID_FILE"
 
+  # Keep the previous run's log for post-mortem instead of discarding it
+  [ -s "$LOG_FILE" ] && mv -f "$LOG_FILE" "$LOG_FILE.prev"
   : > "$LOG_FILE"
   setsid /system/bin/sh "$MODDIR/bin/ctl.sh" _supervise </dev/null >/dev/null 2>&1 &
   i=0
@@ -302,64 +398,80 @@ do_start() {
   done
   if is_running; then
     echo "Started tesla-aa-daemon (pid $(cat "$PID_FILE"), cgroup-detached + wakelock) -> https://$DOMAIN ($VIRTUAL_IP -> :$HTTPS_PORT)"
+    release_lock
   else
     echo "Failed to start tesla-aa-daemon! Check $LOG_FILE"
-    tail -n 20 "$LOG_FILE"
+    tail -n 12 "$LOG_FILE"
+    release_lock
     return 1
   fi
 }
 
 do_stop() {
+  acquire_lock
   rm -f "$WANT_FILE"
-  if is_running; then
-    PID="$(cat "$PID_FILE")"
-    kill "$PID" 2>/dev/null || true
-  fi
-  if sup_running; then
-    SPID="$(cat "$SUP_PID_FILE")"
-    kill "$SPID" 2>/dev/null || true
-  fi
-  sleep 1
-  if is_running; then
-    kill -9 "$(cat "$PID_FILE")" 2>/dev/null || true
-  fi
+  kill_by_cmdline "/ctl\.sh _supervise$" -TERM
+  pkill -TERM -x tesla-aa-daemon 2>/dev/null || true
+  # Wait up to 1.5s for a clean exit before escalating
+  i=0
+  while [ "$i" -lt 6 ]; do
+    pgrep -x tesla-aa-daemon >/dev/null 2>&1 || break
+    sleep 0.25
+    i=$((i + 1))
+  done
+  kill_by_cmdline "/ctl\.sh _supervise$" -KILL
+  pkill -KILL -x tesla-aa-daemon 2>/dev/null || true
   rm -f "$PID_FILE" "$SUP_PID_FILE"
   wakelock_off
   iptables_off
+  release_lock
   echo "Stopped tesla-aa-daemon, released wakelock, and cleared iptables rules"
+  return 0
 }
 
 bt_log() {
   echo "[$(date '+%H:%M:%S')] $*" >> "$BT_LOG_FILE"
-  if [ -f "$BT_LOG_FILE" ] && [ "$(wc -c < "$BT_LOG_FILE" 2>/dev/null || echo 0)" -gt 65536 ]; then
-    tail -n 80 "$BT_LOG_FILE" > "$BT_LOG_FILE.tmp" && mv "$BT_LOG_FILE.tmp" "$BT_LOG_FILE"
-  fi
+  trim_log "$BT_LOG_FILE" 65536 80
 }
 
 run_bt_watch() {
+  # Single-instance guard: a second watcher would duplicate every action and log line
+  if watch_running && [ "$WPID" != "$$" ]; then
+    exit 0
+  fi
   detach_pid $$
   echo $$ > "$WATCH_PID_FILE"
-  bt_log "Tesla BT watcher started (pid=$$, match=${TESLA_BT_MATCH:-Tesla}, auto_hotspot=${AUTO_HOTSPOT:-1}, delay=${DISCONNECT_DELAY:-60}s)"
+  bt_log "Tesla BT watcher started (pid=$$, match=$TESLA_BT_MATCH, auto_hotspot=$AUTO_HOTSPOT, delay=${DISCONNECT_DELAY}s)"
 
   # Detect initial state without hijacking an already-manual hotspot
   WAS_CONNECTED=0
-  if is_tesla_bt_connected; then
-    WAS_CONNECTED=1
+  if [ "$AUTO_BT_WATCH" = "1" ] && is_tesla_bt_connected; then
     if is_hotspot_on; then
-      bt_log "Initial state: Tesla BT connected & Hotspot already ON (manual) -> preserving manual ownership"
+      # Hotspot already up: keep whatever ownership marker exists (manual stays manual),
+      # but make sure the bridge is actually running since we are in the car.
+      WAS_CONNECTED=1
+      if [ -f "$HOTSPOT_BY_US" ]; then
+        bt_log "Initial state: Tesla BT connected & Hotspot ON (module-owned) -> keeping ownership"
+      else
+        bt_log "Initial state: Tesla BT connected & Hotspot already ON (manual) -> preserving manual ownership"
+      fi
+      if ! is_running; then
+        bt_log "Bridge not running while in car -> starting Android Auto Head Unit Server & daemon..."
+        do_start >> "$BT_LOG_FILE" 2>&1
+      fi
     else
       bt_log "Initial state: Tesla BT connected, Hotspot OFF"
-      WAS_CONNECTED=0
     fi
   fi
 
   DISCONN_SINCE=0
+  LAST_HS_RETRY=0
 
   while true; do
     [ -f "$CFG" ] && . "$CFG"
     AUTO_BT_WATCH="${AUTO_BT_WATCH:-1}"
     AUTO_HOTSPOT="${AUTO_HOTSPOT:-1}"
-    DISCONNECT_DELAY="${DISCONNECT_DELAY:-60}"
+    DISCONNECT_DELAY="$(num_or "$DISCONNECT_DELAY" 60)"
 
     if [ "$AUTO_BT_WATCH" = "1" ]; then
       if is_tesla_bt_connected; then
@@ -381,6 +493,7 @@ run_bt_watch() {
             bt_log "Hotspot is OFF -> turning Hotspot ON (owned by module)"
             if hotspot_on; then
               touch "$HOTSPOT_BY_US"
+              LAST_HS_RETRY="$(date +%s)"
               bt_log "Hotspot turned ON successfully"
             else
               bt_log "WARN: Failed to turn Hotspot ON via HotspotCtl"
@@ -390,6 +503,19 @@ run_bt_watch() {
           # Start AA Head Unit Server + Daemon + iptables
           bt_log "Starting Android Auto Head Unit Server & daemon..."
           do_start >> "$BT_LOG_FILE" 2>&1
+        elif [ "$AUTO_HOTSPOT" = "1" ] && [ -f "$HOTSPOT_BY_US" ] && ! is_hotspot_on; then
+          # Hotspot dropped while still in car: recover once every 30s if battery < 42.5C
+          NOW="$(date +%s)"
+          if [ "$((NOW - LAST_HS_RETRY))" -ge 30 ]; then
+            LAST_HS_RETRY="$NOW"
+            BTEMP="$(battery_temp_dc)"
+            if [ -z "$BTEMP" ] || [ "$BTEMP" -lt 425 ]; then
+              bt_log "Hotspot dropped (bat=${BTEMP:-?}dC) -> re-enabling Hotspot"
+              hotspot_on || bt_log "WARN: hotspot recovery failed"
+            else
+              bt_log "Hotspot paused by thermal protection (bat=${BTEMP}dC >= 42.5C) — waiting to cool"
+            fi
+          fi
         fi
       else
         if [ "$WAS_CONNECTED" = "1" ]; then
@@ -415,7 +541,7 @@ run_bt_watch() {
                 rm -f "$HOTSPOT_BY_US"
                 if is_hotspot_on; then
                   bt_log "Turning OFF Hotspot (was started by module)"
-                  hotspot_off >> "$BT_LOG_FILE" 2>&1 || bt_log "WARN: hotspot_off failed"
+                  hotspot_off || bt_log "WARN: hotspot_off failed"
                 fi
               else
                 bt_log "Leaving Hotspot untouched (was NOT started by module)"
@@ -425,31 +551,58 @@ run_bt_watch() {
         fi
       fi
     fi
+    # Keep the daemon log bounded even during very long drives
+    trim_log "$LOG_FILE" 524288 300
     sleep 4
   done
 }
 
 start_watch() {
+  acquire_lock
   if watch_running; then
-    echo "BT watcher already running (pid $(cat "$WATCH_PID_FILE"))"
+    echo "BT watcher already running (pid $WPID)"
+    release_lock
     return 0
   fi
+  kill_by_cmdline "/ctl\.sh _bt_watch$" -KILL
   setsid /system/bin/sh "$MODDIR/bin/ctl.sh" _bt_watch </dev/null >/dev/null 2>&1 &
-  sleep 1
+  i=0
+  while [ "$i" -lt 10 ]; do
+    watch_running && break
+    sleep 0.2
+    i=$((i + 1))
+  done
   if watch_running; then
-    echo "Started Tesla BT watcher (pid $(cat "$WATCH_PID_FILE"))"
+    echo "Started Tesla BT watcher (pid $WPID)"
+    release_lock
   else
     echo "Failed to start Tesla BT watcher"
+    release_lock
     return 1
   fi
 }
 
 stop_watch() {
-  if watch_running; then
-    kill "$(cat "$WATCH_PID_FILE")" 2>/dev/null || true
-    rm -f "$WATCH_PID_FILE"
-    echo "Stopped Tesla BT watcher"
+  kill_by_cmdline "/ctl\.sh _bt_watch$" -TERM
+  sleep 0.3
+  kill_by_cmdline "/ctl\.sh _bt_watch$" -KILL
+  rm -f "$WATCH_PID_FILE"
+  echo "Stopped Tesla BT watcher"
+}
+
+# Query the running daemon's local HTTP API (JSON body on stdout)
+api_get() {
+  URL_PATH="$1"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsS -m 2 "http://127.0.0.1:$HTTP_PORT$URL_PATH" 2>/dev/null && return 0
   fi
+  if command -v nc >/dev/null 2>&1; then
+    printf 'GET %s HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n' "$URL_PATH" \
+      | nc -w 2 127.0.0.1 "$HTTP_PORT" 2>/dev/null \
+      | tr -d '\r' | sed '1,/^$/d'
+    return 0
+  fi
+  return 1
 }
 
 do_status() {
@@ -463,6 +616,8 @@ do_status() {
   sup_running && SUP="true"
   WATCH="false"
   watch_running && WATCH="true"
+  WANT="false"
+  [ -f "$WANT_FILE" ] && WANT="true"
   BT_CONN="false"
   is_tesla_bt_connected && BT_CONN="true"
   HS_ON="false"
@@ -470,13 +625,22 @@ do_status() {
   HS_OWNER="manual"
   [ -f "$HOTSPOT_BY_US" ] && HS_OWNER="auto"
   AA_5277="false"
-  grep -qi ":149D " /proc/net/tcp /proc/net/tcp6 2>/dev/null && AA_5277="true"
+  aa_port_open && AA_5277="true"
   CERT_OK="false"
   [ -f "$DATA_DIR/certs/fullchain.pem" ] && [ -f "$DATA_DIR/certs/privkey.pem" ] && CERT_OK="true"
   IPT_OK="false"
-  iptables -t nat -C PREROUTING -d "$VIRTUAL_IP" -p tcp --dport 443 -j REDIRECT --to-ports "$HTTPS_PORT" 2>/dev/null && IPT_OK="true"
+  iptables -w 5 -t nat -C PREROUTING -d "$VIRTUAL_IP" -p tcp --dport 443 -j REDIRECT --to-ports "$HTTPS_PORT" 2>/dev/null && IPT_OK="true"
 
-  echo "running=$RUNNING pid=$PID supervisor=$SUP bt_watch=$WATCH tesla_bt=$BT_CONN hotspot=$HS_ON hs_owner=$HS_OWNER aa_5277=$AA_5277 cert_ok=$CERT_OK iptables=$IPT_OK domain=$DOMAIN vip=$VIRTUAL_IP res=$RESOLUTION fps=$FPS dpi=$DPI"
+  # Thermal info: battery temp (°C, 1 decimal), level, and Android thermal status (0=none .. 6=shutdown)
+  BT_DC="$(battery_temp_dc)"
+  BAT_TEMP=""
+  [ -n "$BT_DC" ] && BAT_TEMP="$((BT_DC / 10)).$((BT_DC % 10))"
+  BAT_LEVEL="$(dumpsys battery 2>/dev/null | awk '/^[[:space:]]+level:/{print $2; exit}')"
+  BAT_LEVEL="$(num_or "$BAT_LEVEL" "")"
+  THERMAL="$(dumpsys thermalservice 2>/dev/null | awk -F': *' '/Thermal Status:/{print $2; exit}')"
+  THERMAL="$(num_or "$THERMAL" "")"
+
+  echo "running=$RUNNING pid=$PID supervisor=$SUP want=$WANT bt_watch=$WATCH tesla_bt=$BT_CONN hotspot=$HS_ON hs_owner=$HS_OWNER aa_5277=$AA_5277 cert_ok=$CERT_OK iptables=$IPT_OK domain=$DOMAIN vip=$VIRTUAL_IP res=$RESOLUTION fps=$FPS dpi=$DPI audio_sinks=$AUDIO_SINKS left_hand=$LEFT_HAND hide_clock=$HIDE_CLOCK screen_mode=$SCREEN_MODE night_mode=$NIGHT_MODE bat_temp=$BAT_TEMP bat_level=$BAT_LEVEL thermal_status=$THERMAL"
 }
 
 case "$1" in
@@ -485,6 +649,7 @@ case "$1" in
   restart) do_stop; do_start ;;
   status) do_status ;;
   is-running) is_running ;;
+  api-status) api_get /api/status ;;
   aa-start) start_aa_server ;;
   aa-stop) stop_aa_server ;;
   aa-reset) reset_aa_server; echo "Reset Android Auto Head Unit Server" ;;
@@ -496,9 +661,9 @@ case "$1" in
   watch-stop) stop_watch ;;
   iptables-on) iptables_on ;;
   iptables-off) iptables_off ;;
-  logs) tail -n "${2:-40}" "$LOG_FILE" 2>/dev/null ;;
-  bt-logs) tail -n "${2:-30}" "$BT_LOG_FILE" 2>/dev/null ;;
+  logs) tail -n "$(num_or "$2" 40)" "$LOG_FILE" 2>/dev/null ;;
+  bt-logs) tail -n "$(num_or "$2" 30)" "$BT_LOG_FILE" 2>/dev/null ;;
   _supervise) run_supervisor ;;
   _bt_watch) run_bt_watch ;;
-  *) echo "Usage: $0 {start|stop|restart|status|aa-start|aa-stop|aa-reset|hotspot-on|hotspot-off|bt-status|watch-start|watch-stop|logs|bt-logs}" ;;
+  *) echo "Usage: $0 {start|stop|restart|status|api-status|aa-start|aa-stop|aa-reset|hotspot-on|hotspot-off|hotspot-status|bt-status|watch-start|watch-stop|iptables-on|iptables-off|logs [n]|bt-logs [n]}" ;;
 esac
