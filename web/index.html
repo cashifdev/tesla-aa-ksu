@@ -56,8 +56,13 @@
     display: flex; align-items: center; gap: 8px;
     min-width: 0; flex: 1 1 auto;
     overflow-x: auto; scrollbar-width: none;
+    touch-action: pan-x;
   }
   .bar-left::-webkit-scrollbar { display: none; }
+  .bar-controls {
+    display: flex; align-items: center; gap: 8px;
+    flex: 0 0 auto;
+  }
   .bar-right {
     display: flex; align-items: center; gap: 8px; flex: 0 0 auto;
   }
@@ -97,7 +102,7 @@
     100% { background: transparent; border-color: transparent; color: #cbd5e1; }
   }
   .tbtn.settings-btn {
-    height: 40px; min-width: 118px; padding: 0 18px; border-radius: 11px;
+    width: 44px; min-width: 44px; height: 40px; padding: 0; border-radius: 11px;
     background: linear-gradient(180deg, rgba(56,189,248,.22) 0%, rgba(2,132,199,.22) 100%);
     border: 1px solid rgba(56,189,248,.38);
     color: #e0f2fe;
@@ -113,6 +118,152 @@
     background: linear-gradient(180deg, rgba(14,165,233,.44) 0%, rgba(2,132,199,.42) 100%);
     border-color: var(--accent); color: #fff;
   }
+  .tbtn.apps-btn {
+    height: 40px; min-width: 98px; padding: 0 15px; border-radius: 11px;
+    background: rgba(255, 255, 255, .055);
+    border: 1px solid rgba(255, 255, 255, .11);
+    color: #e2e8f0;
+  }
+  .tbtn.apps-btn.has-apps {
+    background: rgba(56, 189, 248, .13);
+    border-color: rgba(56, 189, 248, .36);
+    color: #e0f2fe;
+  }
+  .tbtn.apps-btn.dock-compact {
+    width: 40px; min-width: 40px; padding: 0;
+    border-radius: 11px;
+  }
+  .tbtn.apps-btn.dock-compact .apps-label,
+  .tbtn.apps-btn.dock-compact .apps-badge,
+  .tbtn.apps-btn.dock-compact .apps-overflow-count {
+    display: none;
+  }
+  .tbtn.apps-btn.dock-overflow-more {
+    min-width: 56px; padding: 0 11px; gap: 5px;
+    border-radius: 11px;
+    background: rgba(56, 189, 248, .18);
+    border-color: rgba(56, 189, 248, .48);
+    color: #e0f2fe;
+  }
+  .tbtn.apps-btn.dock-overflow-more .apps-label,
+  .tbtn.apps-btn.dock-overflow-more .apps-badge {
+    display: none;
+  }
+  .apps-overflow-count {
+    display: none;
+    font-size: 12.5px; font-weight: 800; line-height: 1;
+    color: #7dd3fc;
+    font-variant-numeric: tabular-nums;
+  }
+  .tbtn.apps-btn.dock-overflow-more .apps-overflow-count {
+    display: inline;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .tbtn.apps-btn:hover {
+      background: rgba(56, 189, 248, .24);
+      border-color: rgba(56, 189, 248, .6); color: #fff;
+    }
+    .tbtn.apps-btn.dock-overflow-more:hover {
+      background: rgba(56, 189, 248, .3);
+      border-color: rgba(56, 189, 248, .75); color: #fff;
+    }
+  }
+  .tbtn.apps-btn.active {
+    background: linear-gradient(180deg, rgba(14,165,233,.44) 0%, rgba(2,132,199,.42) 100%);
+    border-color: var(--accent); color: #fff;
+  }
+  .tbtn.apps-btn.active .apps-overflow-count { color: #fff; }
+  .apps-badge {
+    display: none;
+    align-items: center; justify-content: center;
+    min-width: 20px; height: 20px; padding: 0 6px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #031525;
+    font-size: 11px; font-weight: 800; line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  .apps-badge.show { display: inline-flex; }
+
+  /* Native OS-style top-bar Koala Mirror App Dock */
+  #km-dock {
+    display: inline-flex; align-items: center; gap: 6px;
+    min-width: 0; flex: 0 1 auto;
+  }
+  .dock-sep {
+    width: 1px; height: 22px; margin: 0 2px;
+    background: rgba(255, 255, 255, .12);
+    flex-shrink: 0;
+  }
+  .dock-icons {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 5px; border-radius: 13px;
+    background: rgba(0, 0, 0, .34);
+    border: 1px solid rgba(255, 255, 255, .08);
+    flex-shrink: 0;
+  }
+  .dock-icons:empty { display: none; }
+  .dock-item {
+    position: relative;
+    width: 40px; height: 40px; padding: 0; border-radius: 11px;
+    display: inline-flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+    border: 1px solid transparent;
+    background: transparent;
+    cursor: pointer; outline: none;
+    transition: background .15s ease, border-color .15s ease, transform .1s ease, box-shadow .15s ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .dock-item:hover:not(:disabled) {
+      background: var(--surface-2);
+      border-color: rgba(255, 255, 255, .14);
+    }
+  }
+  .dock-item:active:not(:disabled) { transform: scale(.91); }
+  .dock-item:disabled { opacity: .6; cursor: default; }
+  .dock-item.is-focused {
+    background: linear-gradient(180deg, rgba(56, 189, 248, .22) 0%, rgba(34, 197, 94, .12) 100%);
+    border-color: rgba(56, 189, 248, .5);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 0 12px rgba(56, 189, 248, .18);
+  }
+  .dock-icon-img {
+    width: 32px; height: 32px; border-radius: 7px;
+    object-fit: contain; pointer-events: none;
+    transform: translateY(-1px);
+    opacity: 0; transition: opacity .15s ease;
+  }
+  .dock-icon-img.loaded { opacity: 1; }
+  .dock-icon-fallback {
+    position: absolute;
+    width: 30px; height: 30px; border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(135deg, rgba(56,189,248,.24) 0%, rgba(2,132,199,.24) 100%);
+    border: 1px solid rgba(56,189,248,.36);
+    color: #e0f2fe; font-size: 13px; font-weight: 800;
+    pointer-events: none;
+    transform: translateY(-1px);
+  }
+  .dock-icon-fallback.hidden { display: none; }
+  .dock-ind {
+    position: absolute; bottom: 2px; left: 50%;
+    transform: translateX(-50%);
+    border-radius: 999px; pointer-events: none;
+    transition: width .16s ease, height .16s ease, background .16s ease, box-shadow .16s ease;
+  }
+  .dock-item.is-focused .dock-ind {
+    width: 18px; height: 3px;
+    background: linear-gradient(90deg, #38bdf8 0%, #4ade80 100%);
+    box-shadow: 0 0 7px rgba(56, 189, 248, .9), 0 0 4px rgba(74, 222, 128, .75);
+  }
+  .dock-item.is-pip .dock-ind {
+    width: 6px; height: 6px; bottom: 1.5px;
+    background: var(--warn);
+    box-shadow: 0 0 6px rgba(245, 158, 11, .85);
+  }
+  .dock-item.is-bg .dock-ind {
+    width: 5px; height: 3px;
+    background: rgba(255, 255, 255, .42);
+  }
   .tbtn svg {
     width: 20px; height: 20px;
     fill: none; stroke: currentColor; stroke-width: 2;
@@ -121,30 +272,63 @@
   }
   .tbtn svg.solid { fill: currentColor; stroke: none; }
 
-  /* Right-side live FPS & telemetry pill */
+  /* Right-side clickable alternating FPS / Phone Health pill (fixed width prevents dock shift) */
   .status-pill {
-    display: inline-flex; align-items: center; gap: 9px;
-    height: 38px; padding: 0 14px; border-radius: 999px;
-    background: rgba(255, 255, 255, .048);
+    display: inline-flex; align-items: center; justify-content: space-between; gap: 7px;
+    height: 38px; min-width: 132px; width: 136px; padding: 0 12px; border-radius: 999px;
+    background: rgba(255, 255, 255, .055);
     border: 1px solid var(--border);
     box-shadow: inset 0 1px 0 rgba(255,255,255,.06);
-    white-space: nowrap;
+    color: var(--text);
+    cursor: pointer; outline: none; white-space: nowrap;
+    font-family: inherit;
+    transition: background .15s ease, border-color .15s ease, transform .1s ease, box-shadow .15s ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .status-pill:hover {
+      background: var(--surface-2);
+      border-color: var(--border-strong);
+    }
+  }
+  .status-pill:active { transform: scale(.95); }
+  .status-pill.active {
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.12);
+  }
+  .status-pill.health-warm {
+    border-color: rgba(245, 158, 11, .45);
+    background: rgba(245, 158, 11, .11);
+  }
+  .status-pill.health-hot {
+    border-color: rgba(239, 68, 68, .62);
+    background: rgba(239, 68, 68, .17);
   }
   .dot {
     width: 9px; height: 9px; border-radius: 50%;
     background: var(--err); flex-shrink: 0;
     transition: background .25s ease, box-shadow .25s ease;
   }
-  .dot.warn { background: var(--warn); box-shadow: 0 0 9px rgba(245,158,11,.6); }
+  .dot.err { background: var(--err); box-shadow: 0 0 9px rgba(239,68,68,.75); }
+  .dot.warn { background: var(--warn); box-shadow: 0 0 9px rgba(245,158,11,.65); }
   .dot.ok { background: var(--ok); box-shadow: 0 0 10px rgba(34,197,94,.75); }
-  #bar-fps {
-    font-size: 13px; font-weight: 700; color: var(--text);
-    letter-spacing: .2px; font-variant-numeric: tabular-nums;
+  .pill-text {
+    flex: 1 1 auto; text-align: center;
+    font-size: 12.5px; font-weight: 700; color: var(--text);
+    letter-spacing: .15px; font-variant-numeric: tabular-nums;
+    transition: opacity .16s ease;
   }
-  .sep { width: 1px; height: 15px; background: rgba(255,255,255,.14); }
-  #bar-meta {
-    font-size: 12px; color: var(--muted);
-    font-variant-numeric: tabular-nums;
+  .pill-text.fading { opacity: 0; }
+  .pill-chev {
+    width: 13px; height: 13px; flex-shrink: 0;
+    fill: none; stroke: var(--muted); stroke-width: 2.1;
+    stroke-linecap: round; stroke-linejoin: round;
+    transition: transform .18s ease, stroke .15s ease;
+    pointer-events: none;
+  }
+  .status-pill.active .pill-chev {
+    transform: rotate(180deg);
+    stroke: #e0f2fe;
   }
 
   /* Android Auto stage strictly below topbar */
@@ -230,26 +414,6 @@
     letter-spacing: 0; color: var(--dim);
   }
 
-  .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .preset-card {
-    display: flex; flex-direction: column; align-items: center; gap: 4px;
-    padding: 11px 6px; border-radius: 12px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    color: #e2e8f0; cursor: pointer; text-align: center;
-    transition: background .15s, border-color .15s, transform .1s;
-  }
-  .preset-card:active { transform: scale(.96); }
-  .preset-card.selected {
-    background: var(--accent-bg);
-    border-color: var(--accent-border);
-    color: #fff;
-    box-shadow: inset 0 1px 0 rgba(255,255,255,.12);
-  }
-  .preset-card .p-name { font-size: 12px; font-weight: 700; }
-  .preset-card .p-sub { font-size: 10px; color: var(--muted); }
-  .preset-card.selected .p-sub { color: #bae6fd; }
-
   .row {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
   }
@@ -280,11 +444,11 @@
     color: #fde68a; font-size: 11.5px; font-weight: 600; text-align: center;
   }
   .pending-banner.show { display: block; }
-  .stats-box {
-    font-size: 10.5px; color: var(--muted); line-height: 1.55;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre;
-    background: rgba(0, 0, 0, .38); padding: 9px 11px; border-radius: 10px;
-    border: 1px solid rgba(255,255,255,.06);
+  .audio-note {
+    font-size: 11px; color: var(--dim); text-align: center;
+    padding: 7px 10px; border-radius: 10px;
+    background: rgba(255, 255, 255, .03);
+    border: 1px solid rgba(255, 255, 255, .06);
   }
   .btn-row { display: flex; gap: 8px; margin-top: 2px; }
   .btn {
@@ -313,55 +477,275 @@
   .btn:active:not(:disabled) { transform: scale(.97); }
   #panel-msg { font-size: 12px; color: var(--accent); min-height: 16px; text-align: center; font-weight: 600; }
 
+  /* Left-anchored Koala Mirror Opened Apps Switcher drawer */
+  #apps-panel {
+    position: fixed; top: 60px; left: 12px; z-index: 50;
+    display: none; flex-direction: column; gap: 12px;
+    width: 424px; max-width: calc(100vw - 24px);
+    max-height: calc(100vh - 72px);
+    padding: 16px; border-radius: 18px;
+    background: var(--panel);
+    backdrop-filter: blur(20px);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 24px 60px rgba(0,0,0,.82), inset 0 1px 0 rgba(255,255,255,.08);
+    touch-action: pan-y;
+  }
+  #apps-panel.open { display: flex; }
+  .panel-header-actions {
+    display: flex; align-items: center; gap: 6px;
+  }
+  .icon-sm-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 36px; height: 36px; border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface); color: #cbd5e1;
+    font-size: 15px; font-weight: 700; cursor: pointer;
+    transition: background .14s, color .14s, transform .1s;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .icon-sm-btn:hover { background: var(--surface-2); color: #fff; }
+  }
+  .icon-sm-btn:active { transform: scale(.93); background: var(--accent-bg); color: #fff; }
+  .icon-sm-btn.pulse { animation: iconPulse .36s ease-out; }
+  @keyframes iconPulse {
+    0% { background: rgba(56, 189, 248, .38); border-color: var(--accent-border); color: #fff; }
+    100% { background: var(--surface); border-color: var(--border); color: #cbd5e1; }
+  }
+  .icon-sm-btn svg {
+    width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2;
+    stroke-linecap: round; stroke-linejoin: round; pointer-events: none;
+  }
+
+  .km-list {
+    display: flex; flex-direction: column; gap: 10px;
+    overflow-y: auto; max-height: calc(100vh - 235px);
+    padding-right: 2px;
+    touch-action: pan-y;
+  }
+  .km-empty {
+    padding: 22px 14px; border-radius: 13px;
+    background: rgba(0, 0, 0, .32);
+    border: 1px dashed rgba(255, 255, 255, .12);
+    text-align: center;
+  }
+  .km-empty-title { font-size: 13.5px; font-weight: 700; color: #e2e8f0; }
+  .km-empty-sub { font-size: 11.5px; color: var(--muted); margin-top: 5px; line-height: 1.4; }
+
+  .km-card {
+    display: flex; flex-direction: column; gap: 10px;
+    padding: 12px; border-radius: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    transition: border-color .15s, background .15s;
+  }
+  .km-card.is-active {
+    background: rgba(56, 189, 248, .09);
+    border-color: rgba(56, 189, 248, .35);
+  }
+  .km-card-head {
+    display: flex; align-items: center; gap: 10px; min-width: 0;
+  }
+  .km-avatar {
+    position: relative;
+    width: 38px; height: 38px; border-radius: 10px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
+  }
+  .km-avatar-img {
+    width: 38px; height: 38px; border-radius: 9px;
+    object-fit: contain; pointer-events: none;
+    opacity: 0; transition: opacity .15s ease;
+  }
+  .km-avatar-img.loaded { opacity: 1; }
+  .km-avatar-fallback {
+    position: absolute; inset: 0; border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(135deg, rgba(56,189,248,.24) 0%, rgba(2,132,199,.24) 100%);
+    border: 1px solid rgba(56,189,248,.34);
+    color: #e0f2fe; font-size: 15px; font-weight: 800;
+    pointer-events: none;
+  }
+  .km-avatar-fallback.hidden { display: none; }
+  .km-meta {
+    flex: 1 1 auto; min-width: 0;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .km-label {
+    font-size: 14px; font-weight: 700; color: var(--text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .km-pkg {
+    font-size: 11px; color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .km-badge {
+    flex-shrink: 0;
+    padding: 4px 9px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; letter-spacing: .2px;
+    border: 1px solid transparent;
+  }
+  .km-badge.active {
+    background: rgba(34, 197, 94, .18);
+    border-color: rgba(34, 197, 94, .45);
+    color: #86efac;
+  }
+  .km-badge.pip {
+    background: rgba(245, 158, 11, .18);
+    border-color: rgba(245, 158, 11, .45);
+    color: #fde68a;
+  }
+  .km-badge.bg {
+    background: rgba(148, 163, 184, .14);
+    border-color: rgba(148, 163, 184, .3);
+    color: #cbd5e1;
+  }
+  .km-actions {
+    display: flex; align-items: center; gap: 8px;
+  }
+  .km-act-btn {
+    flex: 1 1 auto; height: 40px; padding: 0 12px; border-radius: 10px;
+    border: 1px solid var(--border-strong);
+    background: rgba(255, 255, 255, .06); color: var(--text);
+    font-size: 13px; font-weight: 700; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    transition: transform .1s, opacity .14s, background .14s;
+  }
+  .km-act-btn:active:not(:disabled) { transform: scale(.96); }
+  .km-act-btn:disabled { opacity: .5; cursor: default; }
+  .km-act-btn.focus {
+    background: linear-gradient(180deg, rgba(14,165,233,.32) 0%, rgba(2,132,199,.32) 100%);
+    border-color: rgba(56,189,248,.52); color: #e0f2fe;
+  }
+  .km-act-btn.min {
+    background: rgba(255, 255, 255, .07);
+    border-color: rgba(255, 255, 255, .16); color: #e2e8f0;
+  }
+  .km-act-btn.close {
+    flex: 0 0 48px; padding: 0;
+    background: rgba(239, 68, 68, .15);
+    border-color: rgba(239, 68, 68, .42); color: #fca5a5;
+    font-size: 15px;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .km-act-btn.focus:hover { background: rgba(14,165,233,.48); color: #fff; }
+    .km-act-btn.min:hover { background: rgba(255,255,255,.14); color: #fff; }
+    .km-act-btn.close:hover { background: rgba(239,68,68,.3); color: #fff; }
+  }
+  #apps-msg {
+    font-size: 12px; color: var(--warn); min-height: 0; text-align: center; font-weight: 600;
+  }
+  .km-footer {
+    display: flex; gap: 8px;
+    padding-top: 10px; border-top: 1px solid var(--border);
+  }
+  .km-footer .btn { padding: 12px 10px; font-size: 12.5px; }
+
+  /* Right-anchored Stream & Phone Health diagnostics popover */
+  #health-panel {
+    position: fixed; top: 60px; right: 12px; z-index: 50;
+    display: none; flex-direction: column; gap: 12px;
+    width: 392px; max-width: calc(100vw - 24px);
+    max-height: calc(100vh - 72px); overflow-y: auto;
+    padding: 16px; border-radius: 18px;
+    background: var(--panel);
+    backdrop-filter: blur(20px);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 24px 60px rgba(0,0,0,.82), inset 0 1px 0 rgba(255,255,255,.08);
+    touch-action: pan-y;
+  }
+  #health-panel.open { display: flex; }
+  .health-card {
+    display: flex; flex-direction: column; gap: 7px;
+    padding: 11px 12px; border-radius: 13px;
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid var(--border);
+  }
+  .health-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+  }
+  .h-stat {
+    display: flex; flex-direction: column; gap: 2px;
+    padding: 8px 10px; border-radius: 10px;
+    background: rgba(0, 0, 0, .3);
+    border: 1px solid rgba(255, 255, 255, .06);
+  }
+  .h-stat.wide { grid-column: span 2; flex-direction: row; align-items: center; justify-content: space-between; }
+  .h-k { font-size: 10.5px; color: var(--muted); font-weight: 600; }
+  .h-v {
+    font-size: 13px; font-weight: 700; color: var(--text);
+    font-variant-numeric: tabular-nums;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .h-v.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .h-pill {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 2px 8px; border-radius: 999px;
+    font-size: 10.5px; font-weight: 800; letter-spacing: .2px;
+    border: 1px solid transparent;
+  }
+  .h-pill.ok { background: rgba(34,197,94,.18); border-color: rgba(34,197,94,.45); color: #86efac; }
+  .h-pill.warm { background: rgba(245,158,11,.18); border-color: rgba(245,158,11,.45); color: #fde68a; }
+  .h-pill.hot { background: rgba(239,68,68,.22); border-color: rgba(239,68,68,.55); color: #fca5a5; }
+  .h-pill.dim { background: rgba(148,163,184,.14); border-color: rgba(148,163,184,.3); color: #cbd5e1; }
+  .h-rows { display: flex; flex-direction: column; gap: 6px; }
+  .h-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    font-size: 12px;
+  }
+  .h-row .h-k { font-size: 12px; font-weight: 500; }
+  .h-row .h-v { font-size: 12px; }
+
   @media (max-width: 720px) {
     .tbtn { min-width: 44px; padding: 0 11px; }
-    .tbtn.settings-btn { min-width: 46px; padding: 0 12px; }
-    .tbtn.settings-btn span { display: none; }
-    #bar-meta, .sep { display: none; }
-    .status-pill { padding: 0 11px; }
+    .tbtn.apps-btn { min-width: 52px; padding: 0 11px; }
+    .tbtn.apps-btn .apps-label { display: none; }
+    .tbtn.apps-btn.dock-compact { width: 40px; min-width: 40px; padding: 0; }
+    .tbtn.apps-btn.dock-overflow-more { min-width: 52px; padding: 0 10px; }
+    .tbtn.settings-btn { width: 42px; min-width: 42px; padding: 0; }
+    .status-pill { min-width: 118px; width: 124px; padding: 0 10px; }
   }
 </style>
 </head>
 <body>
 <div id="topbar">
-  <div class="bar-left">
-    <div class="nav-group">
-      <button class="tbtn" id="btn-home" title="Home (Koala Mirror / AA)">
-        <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>
-      </button>
-      <button class="tbtn" id="btn-back" title="Back">
-        <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
-      </button>
-      <button class="tbtn" id="btn-voice" title="Voice Assistant">
-        <svg viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5 10.5a7 7 0 0 0 14 0"/><path d="M12 17.5V21"/><path d="M8.5 21h7"/></svg>
+  <div class="bar-left" id="bar-left">
+    <div class="bar-controls" id="bar-controls">
+      <div class="nav-group">
+        <button class="tbtn" id="btn-home" title="Home (Koala Mirror / AA)" aria-label="Home">
+          <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>
+        </button>
+        <button class="tbtn" id="btn-back" title="Back (Koala Mirror / AA)" aria-label="Back">
+          <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <button class="tbtn" id="btn-voice" title="Voice Assistant" aria-label="Voice Assistant">
+          <svg viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5 10.5a7 7 0 0 0 14 0"/><path d="M12 17.5V21"/><path d="M8.5 21h7"/></svg>
+        </button>
+      </div>
+
+      <button class="tbtn settings-btn" id="btn-settings" title="Settings" aria-label="Settings">
+        <svg class="solid" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>
       </button>
     </div>
 
-    <div class="nav-group">
-      <button class="tbtn" id="btn-night" title="Toggle Day / Night Mode">
-        <svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
-      </button>
-      <button class="tbtn" id="btn-kf" title="Refresh Video Frame">
-        <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
-      </button>
-      <button class="tbtn" id="btn-fs" title="Fullscreen">
-        <svg viewBox="0 0 24 24"><path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/></svg>
+    <div id="km-dock" aria-label="Opened Apps Dock">
+      <div class="dock-sep" aria-hidden="true"></div>
+      <div class="dock-icons" id="dock-icons"></div>
+      <button class="tbtn apps-btn" id="btn-apps" title="Opened Koala Mirror Apps">
+        <svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></svg>
+        <span class="apps-label">Apps</span>
+        <span class="apps-overflow-count" id="apps-overflow-count"></span>
+        <span class="apps-badge" id="apps-badge">0</span>
       </button>
     </div>
-
-    <button class="tbtn settings-btn" id="btn-settings" title="Layout &amp; Quality Settings">
-      <svg class="solid" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>
-      <span>Settings</span>
-    </button>
   </div>
 
-  <div class="bar-right">
-    <div class="status-pill" id="status-pill" title="Live Stream Status">
+  <div class="bar-right" id="bar-right">
+    <button type="button" class="status-pill" id="status-pill" title="Stream &amp; Phone Health" aria-label="Stream and Phone Health" aria-expanded="false">
       <span id="status-dot" class="dot warn"></span>
-      <span id="bar-fps">AA</span>
-      <span class="sep"></span>
-      <span id="bar-meta">Connecting...</span>
-    </div>
+      <span id="pill-text" class="pill-text">AA</span>
+      <svg class="pill-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg>
+    </button>
   </div>
 </div>
 
@@ -387,23 +771,14 @@
 
   <div id="pending-banner" class="pending-banner">Saved settings waiting for daemon restart</div>
 
-  <div class="sec-label">Quick Layout Presets</div>
-  <div class="presets">
-    <button class="preset-card" data-preset="wide">
-      <span class="p-name">Coolwalk Wide</span>
-      <span class="p-sub">1080p • 175 DPI</span>
-    </button>
-    <button class="preset-card" data-preset="balanced">
-      <span class="p-name">Balanced OEM</span>
-      <span class="p-sub">1080p • 200 DPI</span>
-    </button>
-    <button class="preset-card" data-preset="bottom">
-      <span class="p-name">Bottom Bar</span>
-      <span class="p-sub">1080p • 250 DPI</span>
-    </button>
+  <div class="sec-label">Display &amp; Theme</div>
+  <div class="row">
+    <label>Theme</label>
+    <div class="seg" id="seg-theme">
+      <button data-val="false">Day</button>
+      <button data-val="true">Night</button>
+    </div>
   </div>
-
-  <div class="sec-label">Android Auto Layout</div>
   <div class="row">
     <label>Dock Side</label>
     <div class="seg" id="seg-lhd">
@@ -427,7 +802,7 @@
   </div>
 
   <div class="sec-label">
-    <span>Video &amp; Audio</span>
+    <span>Video Quality</span>
     <span class="tip">30 FPS runs coolest • 1080p sharpest</span>
   </div>
   <div class="row">
@@ -446,7 +821,7 @@
     </div>
   </div>
   <div class="row">
-    <label>Layout Scale (DPI)</label>
+    <label>UI Scale (DPI)</label>
     <select id="set-dpi">
       <option value="140">140 (Ultra Wide Split)</option>
       <option value="160">160 (Wide Side Dock)</option>
@@ -457,15 +832,8 @@
       <option value="280">280 (Extra Large)</option>
     </select>
   </div>
-  <div class="row">
-    <label>Audio Routing</label>
-    <div class="seg" id="seg-audio">
-      <button data-val="false">Tesla BT</button>
-      <button data-val="true">AAP Sink</button>
-    </div>
-  </div>
 
-  <div id="hud-stats" class="stats-box">Waiting for stream...</div>
+  <div class="audio-note">Audio routes via Tesla Bluetooth A2DP</div>
 
   <div class="btn-row">
     <button class="btn primary" id="btn-apply">Save &amp; Apply</button>
@@ -474,10 +842,98 @@
   <div id="panel-msg"></div>
 </div>
 
+<div id="health-panel" role="dialog" aria-label="Stream and Phone Health">
+  <div class="panel-header">
+    <div>
+      <h3>Stream &amp; Phone Health</h3>
+      <div class="panel-sub" id="health-sub">Live diagnostics</div>
+    </div>
+    <button class="icon-sm-btn" id="btn-close-health" aria-label="Close">✕</button>
+  </div>
+
+  <div class="sec-label">Phone Health</div>
+  <div class="health-grid">
+    <div class="h-stat">
+      <span class="h-k">Battery Temp</span>
+      <span class="h-v"><span id="h-bat-temp">—</span><span id="h-badge" class="h-pill dim">—</span></span>
+    </div>
+    <div class="h-stat">
+      <span class="h-k">Battery</span>
+      <span class="h-v" id="h-bat-level">—</span>
+    </div>
+    <div class="h-stat">
+      <span class="h-k">CPU Temp</span>
+      <span class="h-v" id="h-cpu-temp">—</span>
+    </div>
+    <div class="h-stat">
+      <span class="h-k">Skin Temp</span>
+      <span class="h-v" id="h-skin-temp">—</span>
+    </div>
+    <div class="h-stat wide">
+      <span class="h-k">System Load (1m / 5m)</span>
+      <span class="h-v mono" id="h-load">—</span>
+    </div>
+  </div>
+
+  <div class="sec-label">Video Stream</div>
+  <div class="health-card">
+    <div class="h-rows">
+      <div class="h-row"><span class="h-k">Display / AA Rx FPS</span><span class="h-v" id="h-fps">—</span></div>
+      <div class="h-row"><span class="h-k">Bitrate (Web / AA)</span><span class="h-v" id="h-bitrate">—</span></div>
+      <div class="h-row"><span class="h-k">Active Viewport</span><span class="h-v mono" id="h-res">—</span></div>
+      <div class="h-row"><span class="h-k">Codec / IDR Age</span><span class="h-v mono" id="h-codec">—</span></div>
+      <div class="h-row"><span class="h-k">Decode Q / Present Q</span><span class="h-v mono" id="h-queues">—</span></div>
+      <div class="h-row"><span class="h-k">Decoder Resets</span><span class="h-v mono" id="h-resets">0</span></div>
+      <div class="h-row"><span class="h-k">Lag / Stale / Timeouts</span><span class="h-v mono" id="h-drops">—</span></div>
+    </div>
+  </div>
+
+  <div class="sec-label">Connection</div>
+  <div class="health-card">
+    <div class="h-rows">
+      <div class="h-row"><span class="h-k">WebSocket</span><span class="h-v" id="h-ws">—</span></div>
+      <div class="h-row"><span class="h-k">Android Auto</span><span class="h-v" id="h-aa">—</span></div>
+      <div class="h-row"><span class="h-k">Daemon Uptime</span><span class="h-v mono" id="h-uptime">—</span></div>
+    </div>
+  </div>
+
+  <div class="btn-row">
+    <button class="btn primary" id="btn-health-refresh">Refresh Frame</button>
+    <button class="btn" id="btn-health-copy">Copy Diagnostics</button>
+  </div>
+</div>
+
+<div id="apps-panel" role="dialog" aria-label="Opened Koala Mirror Apps">
+  <div class="panel-header">
+    <div>
+      <h3>Opened Apps</h3>
+      <div class="panel-sub" id="apps-sub">Checking Koala Mirror...</div>
+    </div>
+    <div class="panel-header-actions">
+      <button class="icon-sm-btn" id="btn-apps-refresh" title="Refresh Opened Apps" aria-label="Refresh">
+        <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+      </button>
+      <button class="icon-sm-btn" id="btn-close-apps" aria-label="Close">✕</button>
+    </div>
+  </div>
+
+  <div id="apps-list" class="km-list"></div>
+  <div id="apps-msg"></div>
+
+  <div class="km-footer">
+    <button class="btn" id="btn-km-home">Minimize All (KM Home)</button>
+    <button class="btn primary" id="btn-aa-menu" style="flex:0 0 132px">AA Menu</button>
+  </div>
+</div>
+
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script>
 (() => {
+  const topbar = document.getElementById('topbar');
+  const barControls = document.getElementById('bar-controls');
+  const barRight = document.getElementById('bar-right');
+  const dockIcons = document.getElementById('dock-icons');
   const stage = document.getElementById('stage');
   const canvas = document.getElementById('screen');
   // Double-buffered 2D canvas (avoid desynchronized tearing / stale patches on Tesla GPU)
@@ -485,18 +941,48 @@
   const splash = document.getElementById('splash');
   const splashTitle = document.getElementById('splash-title');
   const splashSub = document.getElementById('splash-sub');
+  const statusPill = document.getElementById('status-pill');
   const statusDot = document.getElementById('status-dot');
-  const barFps = document.getElementById('bar-fps');
-  const barMeta = document.getElementById('bar-meta');
+  const pillText = document.getElementById('pill-text');
   const btnSettings = document.getElementById('btn-settings');
   const settingsPanel = document.getElementById('settings-panel');
   const settingsBackdrop = document.getElementById('settings-backdrop');
+  const healthPanel = document.getElementById('health-panel');
+  const healthSub = document.getElementById('health-sub');
+  const btnHealthRefresh = document.getElementById('btn-health-refresh');
+  const btnHealthCopy = document.getElementById('btn-health-copy');
+  const btnApps = document.getElementById('btn-apps');
+  const appsBadge = document.getElementById('apps-badge');
+  const appsOverflowCount = document.getElementById('apps-overflow-count');
+  const appsPanel = document.getElementById('apps-panel');
+  const appsSub = document.getElementById('apps-sub');
+  const appsList = document.getElementById('apps-list');
+  const appsMsg = document.getElementById('apps-msg');
+  const btnAppsRefresh = document.getElementById('btn-apps-refresh');
+  const btnKmHome = document.getElementById('btn-km-home');
+  const btnAaMenu = document.getElementById('btn-aa-menu');
   const pendingBanner = document.getElementById('pending-banner');
-  const hudStats = document.getElementById('hud-stats');
   const panelMsg = document.getElementById('panel-msg');
   const btnApply = document.getElementById('btn-apply');
   const btnResetAa = document.getElementById('btn-reset-aa');
   const toastEl = document.getElementById('toast');
+
+  const hBadge = document.getElementById('h-badge');
+  const hBatTemp = document.getElementById('h-bat-temp');
+  const hBatLevel = document.getElementById('h-bat-level');
+  const hCpuTemp = document.getElementById('h-cpu-temp');
+  const hSkinTemp = document.getElementById('h-skin-temp');
+  const hLoad = document.getElementById('h-load');
+  const hFps = document.getElementById('h-fps');
+  const hBitrate = document.getElementById('h-bitrate');
+  const hRes = document.getElementById('h-res');
+  const hCodec = document.getElementById('h-codec');
+  const hQueues = document.getElementById('h-queues');
+  const hResets = document.getElementById('h-resets');
+  const hDrops = document.getElementById('h-drops');
+  const hWs = document.getElementById('h-ws');
+  const hAa = document.getElementById('h-aa');
+  const hUptime = document.getElementById('h-uptime');
 
   let fullW = 1920, fullH = 1080;
   let marginW = 0, marginH = 0;
@@ -530,14 +1016,29 @@
   let currentKbps = 0;
   let lastKfReq = 0;
   let resizeTimer = null;
-  let pendingFrame = null;
+  const MAX_PRESENT_QUEUE = 3;
+  const presentQueue = [];
   let rafScheduled = false;
+  let serverVideo = null;
+  let phoneHealth = null;
+  let serverStatus = { aaConnected: false, videoReady: false, videoPaused: false, clients: 0 };
+  let daemonUptimeBase = null;
+  let daemonUptimeStamp = 0;
+  let pillShowPhone = false;
+  let pillFadeTimer = null;
   let moveRafPending = false;
   let lastMovedSlot = -1;
   let toastTimer = null;
   let resetArmTimer = null;
   let resetArmed = false;
   let wakeLock = null;
+  let kmState = { active: false, display_id: null, home_task_id: null, apps: [] };
+  let kmPollTimer = null;
+  let kmFetchInFlight = false;
+  let kmActionInFlight = false;
+  let dockLayoutRaf = null;
+  let lastDockStructKey = '';
+  let lastPanelStructKey = '';
 
   function showToast(msg, ms = 2100) {
     toastEl.textContent = msg;
@@ -552,11 +1053,17 @@
     el.classList.add('pulse');
   }
 
+  function clearPresentQueue() {
+    while (presentQueue.length > 0) {
+      const f = presentQueue.shift();
+      try { f.close(); } catch (_) {}
+    }
+  }
+
   function paintPendingFrame() {
     rafScheduled = false;
-    const frame = pendingFrame;
+    const frame = presentQueue.shift();
     if (!frame) return;
-    pendingFrame = null;
     try {
       const fw = frame.displayWidth || fullW;
       const fh = frame.displayHeight || fullH;
@@ -573,12 +1080,16 @@
       fpsCounter++;
       if (framesDecoded === 1) {
         splash.classList.add('hidden');
-        statusDot.className = 'dot ok';
+        updateStatusPill(false);
       }
     } catch (e) {
       console.warn('drawImage error:', e);
     } finally {
       frame.close();
+    }
+    if (presentQueue.length > 0 && !rafScheduled) {
+      rafScheduled = true;
+      requestAnimationFrame(paintPendingFrame);
     }
   }
 
@@ -617,6 +1128,7 @@
 
   window.addEventListener('resize', () => {
     fitCanvas();
+    scheduleDockLayout();
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(sendViewport, 250);
   });
@@ -636,9 +1148,13 @@
       requestWakeLock();
       sendViewport();
       requestKeyframe();
+      fetchKmApps(false);
+      scheduleKmPoll();
     } else {
       clearAllPointers();
       resetDecoder();
+      clearTimeout(kmPollTimer);
+      kmPollTimer = null;
     }
   });
   requestWakeLock();
@@ -663,10 +1179,7 @@
 
   function resetDecoder(countReset = false) {
     if (countReset) decoderResets++;
-    if (pendingFrame) {
-      try { pendingFrame.close(); } catch (_) {}
-      pendingFrame = null;
-    }
+    clearPresentQueue();
     if (decoder) {
       try { decoder.close(); } catch (_) {}
       decoder = null;
@@ -697,10 +1210,11 @@
     try {
       decoder = new VideoDecoder({
         output: (frame) => {
-          if (pendingFrame) {
-            try { pendingFrame.close(); } catch (_) {}
+          presentQueue.push(frame);
+          while (presentQueue.length > MAX_PRESENT_QUEUE) {
+            const oldest = presentQueue.shift();
+            try { oldest.close(); } catch (_) {}
           }
-          pendingFrame = frame;
           if (!rafScheduled) {
             rafScheduled = true;
             requestAnimationFrame(paintPendingFrame);
@@ -730,7 +1244,7 @@
 
   function requestKeyframe() {
     const now = performance.now();
-    if (now - lastKfReq < 650) return;
+    if (now - lastKfReq < 1000) return;
     lastKfReq = now;
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: 'keyframe' }));
@@ -783,7 +1297,7 @@
 
     // NEVER drop an isolated H.264 delta (P-) frame while keeping subsequent deltas!
     // Dropping one P-frame corrupts reference frames -> pixelated tears / stale ghosting.
-    if (decoder.decodeQueueSize > 18) {
+    if (decoder.decodeQueueSize > 36) {
       resetDecoder(true);
       requestKeyframe();
       return;
@@ -826,8 +1340,8 @@
 
     ws.onopen = () => {
       reconnectAttempt = 0;
-      statusDot.className = 'dot warn';
       splashSub.textContent = 'Connected — starting video...';
+      updateStatusPill(false);
       sendViewport();
     };
 
@@ -843,9 +1357,11 @@
             activeW = msg.activeW || (fullW - marginW);
             activeH = msg.activeH || (fullH - marginH);
             screenMode = msg.screenMode || 'full';
+            serverStatus.aaConnected = !!msg.aaConnected;
+            serverStatus.videoPaused = !!msg.videoPaused;
             if (typeof msg.nightMode === 'boolean') {
               nightMode = msg.nightMode;
-              document.getElementById('btn-night').classList.toggle('active', nightMode);
+              syncThemeUI();
             }
             fitCanvas();
             if (!msg.aaConnected) {
@@ -853,6 +1369,34 @@
             } else if (framesDecoded === 0) {
               splashSub.textContent = 'Waiting for first keyframe...';
             }
+          } else if (msg.type === 'status') {
+            serverStatus.aaConnected = !!msg.aaConnected;
+            serverStatus.videoReady = !!msg.videoReady;
+            serverStatus.videoPaused = !!msg.videoPaused;
+            if (typeof msg.clients === 'number') serverStatus.clients = msg.clients;
+            if (typeof msg.uptimeS === 'number') {
+              daemonUptimeBase = msg.uptimeS;
+              daemonUptimeStamp = performance.now();
+            }
+            if (typeof msg.nightMode === 'boolean') {
+              nightMode = msg.nightMode;
+              syncThemeUI();
+            }
+            if (msg.video && typeof msg.video === 'object') {
+              serverVideo = msg.video;
+            }
+            if (msg.phone && typeof msg.phone === 'object') {
+              phoneHealth = msg.phone;
+            }
+            updateStatusPill(false);
+            if (healthPanel.classList.contains('open')) renderHealthPanel();
+          } else if (msg.type === 'restarting') {
+            const label = msg.reason === 'viewport'
+              ? 'Adapting layout to Tesla screen...'
+              : msg.reason === 'config'
+                ? 'Applying new settings...'
+                : 'Restarting Android Auto...';
+            splashSub.textContent = label;
           }
         } catch (_) {}
       } else if (ev.data instanceof ArrayBuffer) {
@@ -862,14 +1406,17 @@
 
     ws.onclose = () => {
       ws = null;
+      serverVideo = null;
+      serverStatus.aaConnected = false;
+      serverStatus.videoReady = false;
       clearAllPointers();
-      statusDot.className = 'dot';
       resetDecoder(false);
       framesDecoded = 0;
       splash.classList.remove('hidden');
       splashTitle.textContent = 'Reconnecting...';
       splashSub.textContent = 'Waiting for phone stream...';
-      barFps.textContent = 'OFFLINE';
+      updateStatusPill(false);
+      if (healthPanel.classList.contains('open')) renderHealthPanel();
       scheduleReconnect();
     };
 
@@ -938,7 +1485,13 @@
   }
 
   canvas.addEventListener('pointerdown', (e) => {
-    if (settingsPanel.classList.contains('open')) closeSettings();
+    if (
+      settingsPanel.classList.contains('open') ||
+      appsPanel.classList.contains('open') ||
+      healthPanel.classList.contains('open')
+    ) {
+      closeAllDrawers();
+    }
     e.preventDefault();
     try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     const slot = allocSlot(e.pointerId);
@@ -980,6 +1533,23 @@
   canvas.addEventListener('lostpointercapture', handlePointerEnd);
 
   // Settings drawer controls
+  function syncThemeUI() {
+    document.querySelectorAll('#seg-theme button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.val === String(nightMode));
+    });
+  }
+
+  document.querySelectorAll('#seg-theme button').forEach((b) => {
+    b.onclick = () => {
+      const next = b.dataset.val === 'true';
+      if (sendJson({ type: 'night', enabled: next })) {
+        nightMode = next;
+        syncThemeUI();
+        showToast(nightMode ? 'Night mode ON' : 'Day mode ON', 1400);
+      }
+    };
+  });
+
   function bindSeg(id, key, parseFn) {
     const el = document.getElementById(id);
     el.querySelectorAll('button').forEach((b) => {
@@ -994,22 +1564,11 @@
   bindSeg('seg-clock', 'hide_clock', (v) => v === 'true');
   bindSeg('seg-res', 'resolution', (v) => v);
   bindSeg('seg-fps', 'fps', (v) => Number(v));
-  bindSeg('seg-audio', 'audio_sinks', (v) => v === 'true');
 
   document.getElementById('set-dpi').onchange = (e) => {
     cfgState.dpi = Number(e.target.value);
     syncSettingsUI();
   };
-
-  document.querySelectorAll('.preset-card').forEach((card) => {
-    card.onclick = () => {
-      const p = card.dataset.preset;
-      cfgState.resolution = '1080p';
-      cfgState.screen_mode = 'full';
-      cfgState.dpi = p === 'wide' ? 175 : p === 'balanced' ? 200 : 250;
-      syncSettingsUI();
-    };
-  });
 
   function syncSettingsUI() {
     const setActive = (id, val) => {
@@ -1017,12 +1576,12 @@
         b.classList.toggle('active', b.dataset.val === String(val));
       });
     };
+    syncThemeUI();
     setActive('seg-lhd', cfgState.left_hand);
     setActive('seg-mode', cfgState.screen_mode);
     setActive('seg-clock', cfgState.hide_clock);
     setActive('seg-res', cfgState.resolution);
     setActive('seg-fps', cfgState.fps);
-    setActive('seg-audio', cfgState.audio_sinks);
 
     const dpiSel = document.getElementById('set-dpi');
     const dpiStr = String(cfgState.dpi);
@@ -1033,15 +1592,6 @@
       dpiSel.appendChild(opt);
     }
     dpiSel.value = dpiStr;
-
-    document.querySelectorAll('.preset-card').forEach((card) => {
-      const p = card.dataset.preset;
-      const match =
-        (p === 'wide' && cfgState.resolution === '1080p' && cfgState.dpi <= 180) ||
-        (p === 'balanced' && cfgState.resolution === '1080p' && cfgState.dpi > 180 && cfgState.dpi <= 225) ||
-        (p === 'bottom' && cfgState.resolution === '1080p' && cfgState.dpi >= 240);
-      card.classList.toggle('selected', match);
-    });
   }
 
   function disarmResetAa() {
@@ -1060,10 +1610,11 @@
       cfgState.resolution = c.resolution || '1080p';
       cfgState.fps = Number(c.fps || 30);
       cfgState.dpi = Number(c.dpi || 200);
-      cfgState.audio_sinks = !!c.audio_sinks;
+      cfgState.audio_sinks = false;
       cfgState.left_hand = c.left_hand !== false;
       cfgState.hide_clock = !!c.hide_clock;
       cfgState.screen_mode = c.screen_mode || 'full';
+      if (typeof c.night_mode === 'boolean') nightMode = c.night_mode;
       pendingBanner.classList.toggle('show', !!c.pending_restart);
       syncSettingsUI();
     } catch (e) {
@@ -1071,24 +1622,494 @@
     }
   }
 
+  function updateBackdrop() {
+    const anyOpen =
+      settingsPanel.classList.contains('open') ||
+      appsPanel.classList.contains('open') ||
+      healthPanel.classList.contains('open');
+    settingsBackdrop.classList.toggle('open', anyOpen);
+  }
+
   function openSettings() {
+    closeApps();
+    closeHealth();
     settingsPanel.classList.add('open');
-    settingsBackdrop.classList.add('open');
     btnSettings.classList.add('active');
+    updateBackdrop();
     disarmResetAa();
     loadSettings();
   }
 
   function closeSettings() {
     settingsPanel.classList.remove('open');
-    settingsBackdrop.classList.remove('open');
     btnSettings.classList.remove('active');
+    updateBackdrop();
     disarmResetAa();
   }
 
+  function openApps() {
+    closeSettings();
+    closeHealth();
+    appsMsg.textContent = '';
+    appsPanel.classList.add('open');
+    btnApps.classList.add('active');
+    updateBackdrop();
+    renderAppsList();
+    fetchKmApps(true);
+    scheduleKmPoll();
+  }
+
+  function closeApps() {
+    const wasOpen = appsPanel.classList.contains('open');
+    appsPanel.classList.remove('open');
+    btnApps.classList.remove('active');
+    updateBackdrop();
+    if (wasOpen) scheduleKmPoll();
+  }
+
+  function openHealth() {
+    closeSettings();
+    closeApps();
+    healthPanel.classList.add('open');
+    statusPill.classList.add('active');
+    statusPill.setAttribute('aria-expanded', 'true');
+    updateBackdrop();
+    renderHealthPanel();
+    hydrateHealthSnapshot();
+  }
+
+  function closeHealth() {
+    healthPanel.classList.remove('open');
+    statusPill.classList.remove('active');
+    statusPill.setAttribute('aria-expanded', 'false');
+    updateBackdrop();
+  }
+
+  function closeAllDrawers() {
+    closeSettings();
+    closeApps();
+    closeHealth();
+  }
+
   btnSettings.onclick = () => settingsPanel.classList.contains('open') ? closeSettings() : openSettings();
-  settingsBackdrop.onclick = closeSettings;
+  btnApps.onclick = () => appsPanel.classList.contains('open') ? closeApps() : openApps();
+  statusPill.onclick = () => healthPanel.classList.contains('open') ? closeHealth() : openHealth();
+  settingsBackdrop.onclick = closeAllDrawers;
   document.getElementById('btn-close-settings').onclick = closeSettings;
+  document.getElementById('btn-close-apps').onclick = closeApps;
+  document.getElementById('btn-close-health').onclick = closeHealth;
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeAllDrawers();
+  });
+  btnAppsRefresh.onclick = () => {
+    pulseBtn(btnAppsRefresh);
+    fetchKmApps(true);
+  };
+
+  function appInitial(app) {
+    return ((app.label || app.package || '?').match(/[A-Za-z0-9]/) || ['?'])[0].toUpperCase();
+  }
+
+  function createAppIconEl(app, imgClass, fallbackClass) {
+    const frag = document.createDocumentFragment();
+    const fallback = document.createElement('span');
+    fallback.className = fallbackClass;
+    fallback.textContent = appInitial(app);
+
+    if (app.package) {
+      const img = document.createElement('img');
+      img.className = imgClass;
+      img.alt = '';
+      img.decoding = 'async';
+      img.draggable = false;
+      img.onload = () => {
+        img.classList.add('loaded');
+        fallback.classList.add('hidden');
+      };
+      img.onerror = () => {
+        img.remove();
+        fallback.classList.remove('hidden');
+      };
+      img.src = `/api/km/icon/${encodeURIComponent(app.package)}`;
+      if (img.complete && img.naturalWidth > 0) {
+        img.classList.add('loaded');
+        fallback.classList.add('hidden');
+      }
+      frag.append(fallback, img);
+    } else {
+      frag.append(fallback);
+    }
+    return frag;
+  }
+
+  function computeAvailableDockWidth() {
+    const topW = topbar.clientWidth;
+    if (!topW) return 0;
+    const topStyle = getComputedStyle(topbar);
+    const padX = (parseFloat(topStyle.paddingLeft) || 0) + (parseFloat(topStyle.paddingRight) || 0);
+    const ctrlW = barControls.getBoundingClientRect().width;
+    const rightW = barRight.getBoundingClientRect().width;
+    // Account for topbar flex gap (10), bar-left gap (8), dock-sep (5), dock gap (6), safety buffer (12)
+    return Math.max(0, Math.floor((topW - padX) - ctrlW - rightW - 41));
+  }
+
+  function computeDockVisibleCount(appCount) {
+    if (!kmState.active || appCount <= 0) return 0;
+    const avail = computeAvailableDockWidth();
+    const ICON_W = 40;
+    const ICON_GAP = 5;
+    const TRAY_CHROME = 12; // 5px*2 padding + 1px*2 border
+    const DOCK_GAP = 6;
+    const COMPACT_BTN_W = 40;
+    const OVERFLOW_BTN_W = 74;
+
+    const allWidth = TRAY_CHROME + appCount * ICON_W + (appCount - 1) * ICON_GAP + DOCK_GAP + COMPACT_BTN_W;
+    if (allWidth <= avail) {
+      return appCount;
+    }
+
+    const iconsSpace = avail - TRAY_CHROME - DOCK_GAP - OVERFLOW_BTN_W;
+    if (iconsSpace < ICON_W) {
+      return 0;
+    }
+    const maxFit = Math.floor((iconsSpace + ICON_GAP) / (ICON_W + ICON_GAP));
+    return Math.max(0, Math.min(appCount - 1, maxFit));
+  }
+
+  function updateDockButtonState(btn, app) {
+    const isPip = app.mode === 'pinned';
+    const isFocused = !isPip && !!app.focused;
+    const name = app.label || app.package;
+    btn.classList.toggle('is-focused', isFocused);
+    btn.classList.toggle('is-pip', isPip);
+    btn.classList.toggle('is-bg', !isFocused && !isPip);
+    btn.disabled = kmActionInFlight;
+    const actionHint = isFocused
+      ? `${name} (Active — tap to minimize)`
+      : isPip
+        ? `${name} (PiP — tap to maximize)`
+        : `${name} (Background — tap to open)`;
+    btn.title = actionHint;
+    btn.setAttribute('aria-label', actionHint);
+    btn.setAttribute('aria-pressed', isFocused ? 'true' : 'false');
+  }
+
+  function renderKmDock() {
+    const apps = kmState.active && Array.isArray(kmState.apps) ? kmState.apps : [];
+    const total = apps.length;
+    const visibleCount = computeDockVisibleCount(total);
+    const overflowCount = Math.max(0, total - visibleCount);
+    const visibleApps = apps.slice(0, visibleCount);
+
+    const structKey = visibleApps.map((a) => `${a.task_id}:${a.package}`).join('|');
+    if (structKey !== lastDockStructKey) {
+      lastDockStructKey = structKey;
+      dockIcons.textContent = '';
+      for (const app of visibleApps) {
+        const btn = document.createElement('button');
+        btn.className = 'dock-item';
+        btn.dataset.taskId = String(app.task_id);
+        btn.appendChild(createAppIconEl(app, 'dock-icon-img', 'dock-icon-fallback'));
+        const ind = document.createElement('span');
+        ind.className = 'dock-ind';
+        ind.setAttribute('aria-hidden', 'true');
+        btn.appendChild(ind);
+        btn.onclick = () => {
+          if (kmActionInFlight) return;
+          const latest = kmState.apps.find((a) => a.task_id === app.task_id) || app;
+          const curPip = latest.mode === 'pinned';
+          const curFocused = !curPip && !!latest.focused;
+          if (curFocused) {
+            runKmAction(
+              { action: 'minimize', task_id: latest.task_id },
+              { closeAfter: true, toast: `Minimized ${latest.label || latest.package}` },
+            );
+          } else {
+            runKmAction(
+              {
+                action: 'focus',
+                task_id: latest.task_id,
+                component: latest.component,
+                package: latest.package,
+              },
+              { closeAfter: true, toast: `Opened ${latest.label || latest.package}` },
+            );
+          }
+        };
+        updateDockButtonState(btn, app);
+        dockIcons.appendChild(btn);
+      }
+    } else {
+      const buttons = dockIcons.children;
+      for (let i = 0; i < visibleApps.length && i < buttons.length; i++) {
+        updateDockButtonState(buttons[i], visibleApps[i]);
+      }
+    }
+
+    // Update overflow / apps drawer trigger button
+    const showCompact = visibleCount > 0 && overflowCount === 0;
+    const showOverflow = visibleCount > 0 && overflowCount > 0;
+    btnApps.classList.toggle('has-apps', total > 0);
+    btnApps.classList.toggle('dock-compact', showCompact);
+    btnApps.classList.toggle('dock-overflow-more', showOverflow);
+    appsOverflowCount.textContent = showOverflow ? `+${overflowCount}` : '';
+    appsBadge.textContent = String(total);
+    appsBadge.classList.toggle('show', !showCompact && !showOverflow && total > 0);
+    btnApps.title = showOverflow
+      ? `${overflowCount} more opened ${overflowCount === 1 ? 'app' : 'apps'} — tap to view all`
+      : total > 0
+        ? `Manage ${total} opened ${total === 1 ? 'app' : 'apps'} (Close / Home / AA Menu)`
+        : 'Opened Koala Mirror Apps';
+
+    btnKmHome.disabled = !kmState.active || kmActionInFlight;
+  }
+
+  function scheduleDockLayout() {
+    if (dockLayoutRaf != null) return;
+    dockLayoutRaf = requestAnimationFrame(() => {
+      dockLayoutRaf = null;
+      renderKmDock();
+    });
+  }
+
+  if ('ResizeObserver' in window) {
+    const dockRo = new ResizeObserver(() => scheduleDockLayout());
+    dockRo.observe(topbar);
+    dockRo.observe(barControls);
+    dockRo.observe(barRight);
+  }
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(scheduleDockLayout).catch(() => {});
+  }
+
+  function updateAppsBadge() {
+    renderKmDock();
+  }
+
+  function updatePanelCardState(card, app) {
+    const isPip = app.mode === 'pinned';
+    const isActive = !isPip && (app.focused || app.visible);
+    card.classList.toggle('is-active', isActive);
+    const badge = card.querySelector('.km-badge');
+    if (badge) {
+      badge.className = 'km-badge ' + (isPip ? 'pip' : isActive ? 'active' : 'bg');
+      badge.textContent = isPip ? 'PiP' : isActive ? 'Active' : 'Bg';
+    }
+    const btnMax = card.querySelector('.km-act-btn.focus');
+    if (btnMax) {
+      btnMax.disabled = kmActionInFlight;
+      btnMax.textContent = (isPip || isActive || app.mode === 'freeform') ? 'Max' : 'Open';
+    }
+    const btnMin = card.querySelector('.km-act-btn.min');
+    if (btnMin) btnMin.disabled = kmActionInFlight;
+    const btnClose = card.querySelector('.km-act-btn.close');
+    if (btnClose) btnClose.disabled = kmActionInFlight;
+  }
+
+  function renderAppsList() {
+    renderKmDock();
+    if (kmState.active) {
+      const n = kmState.apps.length;
+      const disp = kmState.display_id != null ? `Display #${kmState.display_id}` : 'Active';
+      appsSub.textContent = `Koala Mirror • ${disp} • ${n} ${n === 1 ? 'app' : 'apps'} open`;
+    } else {
+      appsSub.textContent = 'Koala Mirror not active';
+    }
+
+    if (!kmState.active) {
+      if (lastPanelStructKey !== 'inactive') {
+        lastPanelStructKey = 'inactive';
+        appsList.textContent = '';
+        const box = document.createElement('div');
+        box.className = 'km-empty';
+        const t = document.createElement('div');
+        t.className = 'km-empty-title';
+        t.textContent = 'Koala Mirror is not active';
+        const s = document.createElement('div');
+        s.className = 'km-empty-sub';
+        s.textContent = 'Open Koala Mirror in Android Auto to view and switch opened apps here.';
+        box.append(t, s);
+        appsList.appendChild(box);
+      }
+      return;
+    }
+
+    if (!kmState.apps || kmState.apps.length === 0) {
+      if (lastPanelStructKey !== 'empty') {
+        lastPanelStructKey = 'empty';
+        appsList.textContent = '';
+        const box = document.createElement('div');
+        box.className = 'km-empty';
+        const t = document.createElement('div');
+        t.className = 'km-empty-title';
+        t.textContent = 'No apps open in Koala Mirror';
+        const s = document.createElement('div');
+        s.className = 'km-empty-sub';
+        s.textContent = 'Launch any app from Koala Mirror Home — it will appear here for 1-tap switching.';
+        box.append(t, s);
+        appsList.appendChild(box);
+      }
+      return;
+    }
+
+    const panelStructKey = 'apps:' + kmState.apps.map((a) => `${a.task_id}:${a.package}`).join('|');
+    if (panelStructKey === lastPanelStructKey && appsList.children.length === kmState.apps.length) {
+      for (let i = 0; i < kmState.apps.length; i++) {
+        updatePanelCardState(appsList.children[i], kmState.apps[i]);
+      }
+      return;
+    }
+
+    lastPanelStructKey = panelStructKey;
+    appsList.textContent = '';
+    for (const app of kmState.apps) {
+      const card = document.createElement('div');
+      card.className = 'km-card';
+
+      const head = document.createElement('div');
+      head.className = 'km-card-head';
+
+      const avatar = document.createElement('div');
+      avatar.className = 'km-avatar';
+      avatar.appendChild(createAppIconEl(app, 'km-avatar-img', 'km-avatar-fallback'));
+
+      const meta = document.createElement('div');
+      meta.className = 'km-meta';
+      const lbl = document.createElement('div');
+      lbl.className = 'km-label';
+      lbl.textContent = app.label || app.package;
+      const pkg = document.createElement('div');
+      pkg.className = 'km-pkg';
+      pkg.textContent = app.package;
+      meta.append(lbl, pkg);
+
+      const badge = document.createElement('span');
+      badge.className = 'km-badge bg';
+
+      head.append(avatar, meta, badge);
+
+      const actions = document.createElement('div');
+      actions.className = 'km-actions';
+
+      const btnMax = document.createElement('button');
+      btnMax.className = 'km-act-btn focus';
+      btnMax.onclick = () => {
+        const latest = kmState.apps.find((a) => a.task_id === app.task_id) || app;
+        runKmAction(
+          { action: 'focus', task_id: latest.task_id, component: latest.component, package: latest.package },
+          { closeAfter: true, toast: `Opened ${latest.label || latest.package}` },
+        );
+      };
+
+      const btnMin = document.createElement('button');
+      btnMin.className = 'km-act-btn min';
+      btnMin.textContent = 'Min';
+      btnMin.onclick = () => runKmAction(
+        { action: 'minimize', task_id: app.task_id },
+        { closeAfter: true, toast: 'Minimized to Koala Mirror Home' },
+      );
+
+      const btnClose = document.createElement('button');
+      btnClose.className = 'km-act-btn close';
+      btnClose.setAttribute('aria-label', `Close ${app.label || app.package}`);
+      btnClose.title = 'Close app';
+      btnClose.textContent = '✕';
+      btnClose.onclick = () => {
+        const latest = kmState.apps.find((a) => a.task_id === app.task_id) || app;
+        runKmAction(
+          { action: 'close', task_id: latest.task_id, package: latest.package, component: latest.component },
+          { closeAfter: false, toast: `Closed ${latest.label || latest.package}` },
+        );
+      };
+
+      actions.append(btnMax, btnMin, btnClose);
+      card.append(head, actions);
+      updatePanelCardState(card, app);
+      appsList.appendChild(card);
+    }
+  }
+
+  async function fetchKmApps(force = false) {
+    if ((!force && document.hidden) || kmFetchInFlight) return;
+    kmFetchInFlight = true;
+    try {
+      const r = await fetch('/api/km/apps', { cache: 'no-store' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const data = await r.json();
+      kmState = {
+        active: !!data.active,
+        display_id: data.display_id ?? null,
+        home_task_id: data.home_task_id ?? null,
+        apps: Array.isArray(data.apps) ? data.apps : [],
+      };
+      updateAppsBadge();
+      if (appsPanel.classList.contains('open')) {
+        renderAppsList();
+      }
+    } catch (e) {
+      if (appsPanel.classList.contains('open')) {
+        appsMsg.textContent = 'Failed to inspect apps: ' + e.message;
+      }
+    } finally {
+      kmFetchInFlight = false;
+    }
+  }
+
+  function scheduleKmPoll() {
+    clearTimeout(kmPollTimer);
+    kmPollTimer = null;
+    if (document.hidden) return;
+    const delay = appsPanel.classList.contains('open') ? 2500 : 6000;
+    kmPollTimer = setTimeout(async () => {
+      await fetchKmApps(false);
+      scheduleKmPoll();
+    }, delay);
+  }
+
+  async function runKmAction(payload, opts = {}) {
+    if (kmActionInFlight) return;
+    kmActionInFlight = true;
+    appsMsg.textContent = '';
+    renderKmDock();
+    if (appsPanel.classList.contains('open')) renderAppsList();
+    try {
+      const r = await fetch('/api/km/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const res = await r.json().catch(() => ({}));
+      if (!r.ok || res.ok === false) {
+        throw new Error(res.error || `HTTP ${r.status}`);
+      }
+      if (opts.closeAfter) closeAllDrawers();
+      if (opts.toast) showToast(opts.toast, 1600);
+      setTimeout(() => fetchKmApps(true), 260);
+      setTimeout(() => fetchKmApps(false), 900);
+    } catch (e) {
+      appsMsg.textContent = e.message;
+      showToast(e.message, 2200);
+    } finally {
+      kmActionInFlight = false;
+      updateAppsBadge();
+      if (appsPanel.classList.contains('open')) renderAppsList();
+    }
+  }
+
+  btnKmHome.onclick = () => runKmAction(
+    { action: 'minimize' },
+    { closeAfter: true, toast: 'Koala Mirror Home' },
+  );
+
+  btnAaMenu.onclick = () => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'aa_home' }));
+      closeApps();
+      showToast('Android Auto Menu', 1500);
+    } else {
+      runKmAction({ action: 'aa_home' }, { closeAfter: true, toast: 'Android Auto Menu' });
+    }
+  };
 
   btnApply.onclick = async () => {
     btnApply.disabled = true;
@@ -1097,7 +2118,7 @@
       const r = await fetch('/api/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(cfgState),
+        body: JSON.stringify({ ...cfgState, audio_sinks: false }),
       });
       const res = await r.json().catch(() => ({}));
       if (!r.ok || res.ok === false) {
@@ -1155,56 +2176,255 @@
   const btnHome = document.getElementById('btn-home');
   const btnBack = document.getElementById('btn-back');
   const btnVoice = document.getElementById('btn-voice');
-  const btnNight = document.getElementById('btn-night');
-  const btnKf = document.getElementById('btn-kf');
-  const btnFs = document.getElementById('btn-fs');
 
-  btnHome.onclick = () => sendJson({ type: 'smart_home' }, btnHome);
-  btnBack.onclick = () => sendJson({ type: 'key', code: 4 }, btnBack);
-  btnVoice.onclick = () => sendJson({ type: 'key', code: 84 }, btnVoice, 'Voice Assistant');
-  btnNight.onclick = () => {
-    const next = !nightMode;
-    if (sendJson({ type: 'night', enabled: next })) {
-      nightMode = next;
-      btnNight.classList.toggle('active', nightMode);
-      showToast(nightMode ? 'Night mode ON' : 'Day mode ON', 1400);
-    }
+  btnHome.onclick = () => {
+    sendJson({ type: 'smart_home' }, btnHome);
+    setTimeout(() => fetchKmApps(false), 450);
   };
-  btnKf.onclick = () => {
-    pulseBtn(btnKf);
+  btnBack.onclick = () => {
+    sendJson({ type: 'smart_back' }, btnBack);
+    setTimeout(() => fetchKmApps(false), 450);
+  };
+  btnVoice.onclick = () => sendJson({ type: 'key', code: 84 }, btnVoice, 'Voice Assistant');
+
+  function hasPhoneTelemetry() {
+    return !!(phoneHealth && (phoneHealth.batTempC != null || phoneHealth.batLevel != null));
+  }
+
+  function formatPhonePillText() {
+    if (!phoneHealth) return 'AA';
+    const parts = [];
+    if (phoneHealth.batTempC != null) parts.push(`${Number(phoneHealth.batTempC).toFixed(1)}°C`);
+    if (phoneHealth.batLevel != null) parts.push(`${phoneHealth.batLevel}%`);
+    return parts.join(' · ') || 'AA';
+  }
+
+  function formatUptime(sec) {
+    if (sec == null || !isFinite(sec)) return '—';
+    const s = Math.max(0, Math.floor(sec));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    if (h > 0) return `${h}h ${m}m ${r}s`;
+    if (m > 0) return `${m}m ${r}s`;
+    return `${r}s`;
+  }
+
+  function currentDaemonUptimeS() {
+    if (daemonUptimeBase == null) return null;
+    return daemonUptimeBase + Math.floor((performance.now() - daemonUptimeStamp) / 1000);
+  }
+
+  function updateStatusPill(animate = false) {
+    const wsOpen = !!(ws && ws.readyState === WebSocket.OPEN);
+    const health = phoneHealth?.health || 'ok';
+    const isHot = hasPhoneTelemetry() && health === 'hot';
+    const showPhone = wsOpen && hasPhoneTelemetry() && (isHot || pillShowPhone);
+
+    const nextText = !wsOpen
+      ? 'Offline'
+      : showPhone
+        ? formatPhonePillText()
+        : (currentFps > 0 ? `${currentFps} FPS` : 'AA');
+
+    let dotCls = 'dot';
+    if (!wsOpen) {
+      dotCls = 'dot err';
+    } else if (showPhone) {
+      dotCls = health === 'hot' ? 'dot err' : health === 'warm' ? 'dot warn' : 'dot ok';
+    } else {
+      dotCls = framesDecoded > 0 ? 'dot ok' : 'dot warn';
+    }
+
+    statusPill.classList.toggle('health-hot', isHot);
+    statusPill.classList.toggle('health-warm', !isHot && showPhone && health === 'warm');
+
+    if (animate && pillText.textContent !== nextText) {
+      clearTimeout(pillFadeTimer);
+      pillText.classList.add('fading');
+      pillFadeTimer = setTimeout(() => {
+        statusDot.className = dotCls;
+        pillText.textContent = nextText;
+        pillText.classList.remove('fading');
+      }, 140);
+    } else {
+      clearTimeout(pillFadeTimer);
+      pillText.classList.remove('fading');
+      statusDot.className = dotCls;
+      pillText.textContent = nextText;
+    }
+  }
+
+  async function hydrateHealthSnapshot() {
+    try {
+      const r = await fetch('/api/status', { cache: 'no-store' });
+      if (!r.ok) return;
+      const st = await r.json();
+      serverStatus.aaConnected = !!st.aa_connected;
+      serverStatus.videoReady = !!st.video_ready;
+      serverStatus.videoPaused = !!st.video_paused;
+      if (typeof st.active_clients === 'number') serverStatus.clients = st.active_clients;
+      if (typeof st.uptime_s === 'number') {
+        daemonUptimeBase = st.uptime_s;
+        daemonUptimeStamp = performance.now();
+      }
+      if (st.video) {
+        serverVideo = {
+          rxFps: st.video.rx_fps,
+          rxKbps: st.video.rx_kbps,
+          idrAgeMs: st.video.last_idr_age_ms,
+          idrLatencyMs: st.video.last_idr_latency_ms,
+          kfToggles: st.video.kf_toggles,
+          staleRecoveries: st.video.ws_stale_recoveries,
+          lagEvents: st.video.ws_lag_events,
+          sendTimeouts: st.video.ws_send_timeouts,
+        };
+      }
+      if (st.phone) {
+        phoneHealth = {
+          batTempC: st.phone.bat_temp_c,
+          batLevel: st.phone.bat_level,
+          batStatus: st.phone.bat_status,
+          cpuTempC: st.phone.cpu_temp_c,
+          skinTempC: st.phone.skin_temp_c,
+          load1m: st.phone.load_1m,
+          load5m: st.phone.load_5m,
+          health: st.phone.health_level,
+        };
+      }
+      updateStatusPill(false);
+      if (healthPanel.classList.contains('open')) renderHealthPanel();
+    } catch (_) {}
+  }
+
+  function renderHealthPanel() {
+    const wsOpen = !!(ws && ws.readyState === WebSocket.OPEN);
+    const p = phoneHealth;
+    const health = p?.health || null;
+    if (health === 'hot') {
+      hBadge.className = 'h-pill hot';
+      hBadge.textContent = 'Hot';
+    } else if (health === 'warm') {
+      hBadge.className = 'h-pill warm';
+      hBadge.textContent = 'Warm';
+    } else if (health === 'ok' && hasPhoneTelemetry()) {
+      hBadge.className = 'h-pill ok';
+      hBadge.textContent = 'Cool';
+    } else {
+      hBadge.className = 'h-pill dim';
+      hBadge.textContent = '—';
+    }
+
+    hBatTemp.textContent = p?.batTempC != null ? `${Number(p.batTempC).toFixed(1)}°C` : '—';
+    hBatLevel.textContent = p?.batLevel != null
+      ? `${p.batLevel}%${p.batStatus ? ` · ${p.batStatus}` : ''}`
+      : '—';
+    hCpuTemp.textContent = p?.cpuTempC != null ? `${Number(p.cpuTempC).toFixed(1)}°C` : '—';
+    hSkinTemp.textContent = p?.skinTempC != null ? `${Number(p.skinTempC).toFixed(1)}°C` : '—';
+    hLoad.textContent = (p?.load1m != null && p?.load5m != null)
+      ? `${Number(p.load1m).toFixed(2)} / ${Number(p.load5m).toFixed(2)}`
+      : '—';
+
+    const rxFpsTxt = serverVideo ? `${Number(serverVideo.rxFps || 0).toFixed(1)} FPS` : '—';
+    hFps.textContent = `${currentFps} FPS / ${rxFpsTxt}`;
+
+    const webBw = currentKbps >= 1000 ? `${(currentKbps / 1000).toFixed(2)} Mbps` : `${currentKbps} kbps`;
+    const aaBw = serverVideo ? `${(Number(serverVideo.rxKbps || 0) / 1000).toFixed(2)} Mbps` : '—';
+    hBitrate.textContent = `${webBw} / ${aaBw}`;
+
+    const { w: sw, h: sh } = stageSize();
+    hRes.textContent = `${activeW}×${activeH} (m ${marginW}×${marginH})`;
+    const idrAge = serverVideo && serverVideo.idrAgeMs != null
+      ? `${(serverVideo.idrAgeMs / 1000).toFixed(1)}s`
+      : '—';
+    hCodec.textContent = `${lastCodec || '—'} · ${idrAge}`;
+
+    const decodeQ = decoder ? decoder.decodeQueueSize : 0;
+    hQueues.textContent = `${decodeQ} / ${presentQueue.length}`;
+    hResets.textContent = String(decoderResets);
+    hDrops.textContent = serverVideo
+      ? `${serverVideo.lagEvents ?? 0} / ${serverVideo.staleRecoveries ?? 0} / ${serverVideo.sendTimeouts ?? 0}`
+      : '—';
+
+    hWs.textContent = wsOpen ? 'Connected' : 'Offline';
+    hAa.textContent = !serverStatus.aaConnected
+      ? 'Disconnected'
+      : serverStatus.videoPaused
+        ? 'Paused (Idle)'
+        : serverStatus.videoReady
+          ? 'Streaming'
+          : 'Waiting';
+    hUptime.textContent = formatUptime(currentDaemonUptimeS());
+    healthSub.textContent = `Stage ${sw}×${sh} • ${wsOpen ? 'Live telemetry' : 'Reconnecting...'}`;
+  }
+
+  btnHealthRefresh.onclick = () => {
     resetDecoder(false);
     requestKeyframe();
     showToast('Refreshing video frame...', 1200);
   };
-  btnFs.onclick = () => {
-    pulseBtn(btnFs);
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    } else {
-      document.exitFullscreen?.().catch(() => {});
+
+  btnHealthCopy.onclick = async () => {
+    const diag = {
+      wsOpen: !!(ws && ws.readyState === WebSocket.OPEN),
+      aaStatus: serverStatus,
+      uptimeS: currentDaemonUptimeS(),
+      stage: stageSize(),
+      active: { w: activeW, h: activeH, marginW, marginH },
+      displayFps: currentFps,
+      webKbps: currentKbps,
+      codec: lastCodec || null,
+      decodeQueue: decoder ? decoder.decodeQueueSize : 0,
+      presentQueue: presentQueue.length,
+      decoderResets,
+      serverVideo,
+      phoneHealth,
+    };
+    const txt = JSON.stringify(diag, null, 2);
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(txt);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = txt;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      showToast('Diagnostics copied', 1600);
+    } catch (_) {
+      showToast('Copy unavailable in this browser', 1800);
     }
   };
-  document.addEventListener('fullscreenchange', () => {
-    btnFs.classList.toggle('active', !!document.fullscreenElement);
-  });
+
+  updateAppsBadge();
+  updateStatusPill(false);
+  if (!document.hidden) {
+    fetchKmApps(false);
+    scheduleKmPoll();
+  }
+
+  // Alternate topbar pill between FPS and Phone Health every 4s (crossfade)
+  setInterval(() => {
+    if (document.hidden) return;
+    if (ws && ws.readyState === WebSocket.OPEN && hasPhoneTelemetry()) {
+      pillShowPhone = !pillShowPhone;
+      updateStatusPill(true);
+    }
+  }, 4000);
 
   setInterval(() => {
     currentFps = fpsCounter;
     fpsCounter = 0;
     currentKbps = Math.round((bytesInSec * 8) / 1000);
     bytesInSec = 0;
-    const { w: sw, h: sh } = stageSize();
-    const bw = currentKbps >= 1000 ? `${(currentKbps / 1000).toFixed(1)} Mbps` : `${currentKbps} kbps`;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      barFps.textContent = currentFps > 0 ? `${currentFps} FPS` : 'AA';
-      barMeta.textContent = `${activeW}×${activeH} • ${bw}`;
-    } else {
-      barMeta.textContent = 'Offline';
+    updateStatusPill(false);
+    if (healthPanel.classList.contains('open')) {
+      renderHealthPanel();
     }
-    hudStats.textContent =
-      `Stage: ${sw}×${sh} | AA: ${activeW}×${activeH} (m: ${marginW}×${marginH})\n` +
-      `FPS: ${currentFps} | ${bw} | Codec: ${lastCodec || '—'}\n` +
-      `Queue: ${decoder ? decoder.decodeQueueSize : 0} | Frames: ${framesDecoded} | Resets: ${decoderResets}`;
   }, 1000);
 })();
 </script>

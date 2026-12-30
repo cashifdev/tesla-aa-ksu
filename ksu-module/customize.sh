@@ -2,7 +2,7 @@
 ui_print "- Installing Tesla Android Auto (KSU)"
 
 DATA_DIR="/data/adb/tesla_aa_ksu"
-mkdir -p "$DATA_DIR/certs" "$DATA_DIR/logs"
+mkdir -p "$DATA_DIR/certs" "$DATA_DIR/logs" "$DATA_DIR/icons"
 
 if [ ! -f "$DATA_DIR/config.env" ]; then
   cat > "$DATA_DIR/config.env" << 'EOF'
@@ -30,6 +30,7 @@ fi
 set_perm_recursive "$MODPATH" 0 0 0755 0644
 set_perm "$MODPATH/bin/tesla-aa-daemon" 0 0 0755
 set_perm "$MODPATH/bin/HotspotCtl.dex" 0 0 0644
+set_perm "$MODPATH/bin/IconExtractor.dex" 0 0 0644
 set_perm "$MODPATH/bin/ctl.sh" 0 0 0755
 set_perm "$MODPATH/service.sh" 0 0 0755
 set_perm "$MODPATH/action.sh" 0 0 0755

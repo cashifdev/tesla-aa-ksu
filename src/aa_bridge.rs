@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -20,13 +20,35 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock, broadcast, mpsc, watch};
 
 use crate::h264::{combine_sps_pps, inspect_annexb};
+use crate::phone_health::PhoneHealthReader;
+use crate::video_stats::{VideoStats, epoch_ms};
 
 pub const PKT_CONFIG: u8 = 0x01;
 pub const PKT_KEYFRAME: u8 = 0x02;
 pub const PKT_DELTA: u8 = 0x03;
 
-/// Max time we allow `dumpsys` / `am` to run for Smart Home before giving up.
+/// Broadcast ring size (~3.2s at 30fps, ~1.6s at 60fps) so stalled browsers recover onto a fresh IDR fast.
+pub const VIDEO_BROADCAST_CAP: usize = 96;
+/// Max cached GOP length and byte budget so connect/reconnect bursts stay snappy on car Wi-Fi.
+pub const MAX_GOP_FRAMES: usize = 180;
+pub const MAX_GOP_BYTES: usize = 512 * 1024;
+/// Minimum interval between VideoFocus false->true keyframe toggles.
+const KF_COOLDOWN_MS: u64 = 1200;
+
+/// Max time we allow `dumpsys` / `cmd` / `input` to run for Koala Mirror control before giving up.
 const SHELL_CMD_TIMEOUT: Duration = Duration::from_millis(1500);
+/// Cache directory for extracted Koala Mirror app launcher PNG icons.
+pub const KM_ICON_CACHE_DIR: &str = "/data/adb/tesla_aa_ksu/icons";
+/// Compiled dex helper that extracts crisp squircle app icons via PackageManager/Resources.
+const KM_ICON_DEX_PATH: &str = "/data/adb/modules/tesla_aa_ksu/bin/IconExtractor.dex";
+/// Max time we allow `app_process64` IconExtractor to run before timing out.
+const KM_ICON_TIMEOUT: Duration = Duration::from_secs(4);
+/// Negative-cache TTL so broken/iconless packages don't repeatedly spawn `app_process64`.
+const KM_ICON_NEG_TTL: Duration = Duration::from_secs(60);
+/// Minimum cached PNG size in bytes to treat an on-disk icon as valid.
+const KM_ICON_MIN_BYTES: usize = 64;
+/// Koala Mirror launcher home activity on its virtual projection display.
+pub const KM_HOME_COMPONENT: &str = "com.koalamirror.launcher/.ProjectionHomeActivity";
 /// Idle time without any browser client before the AA H.264 encoder is paused.
 const IDLE_PAUSE_DELAY: Duration = Duration::from_secs(4);
 /// Largest viewport dimension we accept from a browser (sanity bound).
@@ -159,6 +181,7 @@ pub struct VideoPacket {
     pub seq: u64,
     pub kind: u8,
     pub bytes: Bytes,
+    pub enqueued_at: Instant,
 }
 
 #[derive(Default)]
@@ -169,6 +192,93 @@ pub struct CodecCache {
     pub gop_frames: Vec<VideoPacket>,
     pub gop_bytes: usize,
     pub gop_complete: bool,
+}
+
+impl CodecCache {
+    pub fn clear_gop(&mut self) {
+        self.gop_frames.clear();
+        self.gop_bytes = 0;
+        self.gop_complete = false;
+    }
+
+    pub fn push_keyframe(&mut self, pkt: VideoPacket) {
+        self.gop_frames.clear();
+        if pkt.bytes.len() <= MAX_GOP_BYTES {
+            self.gop_bytes = pkt.bytes.len();
+            self.gop_frames.push(pkt);
+            self.gop_complete = true;
+        } else {
+            self.gop_bytes = 0;
+            self.gop_complete = false;
+        }
+    }
+
+    pub fn push_delta(&mut self, pkt: VideoPacket) {
+        if self.gop_complete {
+            if self.gop_frames.len() < MAX_GOP_FRAMES
+                && self.gop_bytes + pkt.bytes.len() <= MAX_GOP_BYTES
+            {
+                self.gop_bytes += pkt.bytes.len();
+                self.gop_frames.push(pkt);
+            } else {
+                self.clear_gop();
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KmAppInfo {
+    pub task_id: u32,
+    pub package: String,
+    pub component: String, // "pkg/.Activity" or "pkg/cls"
+    pub label: String,     // friendly display name
+    pub mode: String,      // "fullscreen", "pinned", "freeform", etc.
+    pub visible: bool,
+    pub focused: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KmState {
+    pub active: bool,
+    pub display_id: Option<u32>,
+    pub home_task_id: Option<u32>,
+    pub apps: Vec<KmAppInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KmActionError {
+    BadRequest(String),
+    Forbidden(String),
+    NotFound(String),
+    NotActive(String),
+    Busy(String),
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KmIconError {
+    BadRequest(String),
+    NotFound(String),
+    Failed(String),
+}
+
+struct BusyGuard<'a>(&'a AtomicBool);
+
+impl<'a> BusyGuard<'a> {
+    fn try_acquire(flag: &'a AtomicBool) -> Option<Self> {
+        if flag.swap(true, Ordering::AcqRel) {
+            None
+        } else {
+            Some(Self(flag))
+        }
+    }
+}
+
+impl Drop for BusyGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 pub struct SharedBridgeState {
@@ -183,13 +293,28 @@ pub struct SharedBridgeState {
     pub frames_rx: AtomicU64,
     pub bytes_rx: AtomicU64,
     pub video_seq: AtomicU64,
+    pub video_stats: VideoStats,
+    pub phone_health: PhoneHealthReader,
     pub active_clients: AtomicU64,
     pub night_mode: AtomicBool,
     pub last_kf_toggle_ms: AtomicU64,
+    /// Ensures at most one deferred keyframe retry task sleeps inside the cooldown window.
+    pub kf_deferred_scheduled: AtomicBool,
+    /// Snapshot of `video_stats.idr_rx` when a deferred retry was requested; if a newer IDR
+    /// arrives before cooldown expires, the deferred toggle is skipped.
+    pub kf_pending_idr_count: AtomicU64,
     /// Bumped on every client connect/disconnect so stale idle-pause timers become no-ops.
     pub idle_gen: AtomicU64,
-    /// Prevents overlapping Smart Home lookups when the button is tapped repeatedly.
-    pub smart_home_busy: AtomicBool,
+    /// Prevents overlapping Koala Mirror navigation/action shell calls on rapid button taps.
+    pub km_nav_busy: AtomicBool,
+    /// Prevents overlapping `/api/km/apps` polls from piling up `dumpsys` processes.
+    pub km_poll_busy: AtomicBool,
+    /// Last observed Koala Mirror display state (returned if a concurrent poll is in flight).
+    pub km_cache: RwLock<KmState>,
+    /// Serializes `app_process64` icon extraction so parallel requests never spawn concurrent JVMs.
+    pub icon_lock: Arc<Mutex<()>>,
+    /// Short-lived negative cache for packages whose icon extraction recently failed.
+    pub icon_neg_cache: RwLock<HashMap<String, Instant>>,
     pub exit_requested: AtomicBool,
     /// Set to `Some(code)` to trigger a graceful HTTPS shutdown followed by `exit(code)`.
     pub exit_tx: watch::Sender<Option<i32>>,
@@ -225,7 +350,7 @@ impl SharedBridgeState {
                 }
             }
         }
-        let (video_tx, _) = broadcast::channel(256);
+        let (video_tx, _) = broadcast::channel(VIDEO_BROADCAST_CAP);
         let (config_tx, _) = broadcast::channel(16);
         let (exit_tx, _) = watch::channel(None);
         Arc::new(Self {
@@ -240,11 +365,19 @@ impl SharedBridgeState {
             frames_rx: AtomicU64::new(0),
             bytes_rx: AtomicU64::new(0),
             video_seq: AtomicU64::new(0),
+            video_stats: VideoStats::default(),
+            phone_health: PhoneHealthReader::new(),
             active_clients: AtomicU64::new(0),
             night_mode: AtomicBool::new(night_mode),
             last_kf_toggle_ms: AtomicU64::new(0),
+            kf_deferred_scheduled: AtomicBool::new(false),
+            kf_pending_idr_count: AtomicU64::new(0),
             idle_gen: AtomicU64::new(0),
-            smart_home_busy: AtomicBool::new(false),
+            km_nav_busy: AtomicBool::new(false),
+            km_poll_busy: AtomicBool::new(false),
+            km_cache: RwLock::new(KmState::default()),
+            icon_lock: Arc::new(Mutex::new(())),
+            icon_neg_cache: RwLock::new(HashMap::new()),
             exit_requested: AtomicBool::new(false),
             exit_tx,
             codec_cache: RwLock::new(CodecCache::default()),
@@ -277,11 +410,14 @@ impl SharedBridgeState {
     pub fn status_json(&self) -> String {
         serde_json::json!({
             "type": "status",
+            "uptimeS": self.started_at.elapsed().as_secs(),
             "aaConnected": self.aa_connected.load(Ordering::Relaxed),
             "videoReady": self.video_ready.load(Ordering::Relaxed),
             "videoPaused": self.video_paused.load(Ordering::Relaxed),
             "nightMode": self.night_mode.load(Ordering::Relaxed),
             "clients": self.active_clients.load(Ordering::Relaxed),
+            "video": self.video_stats.brief_json(),
+            "phone": self.phone_health.brief_json(),
         })
         .to_string()
     }
@@ -423,43 +559,373 @@ impl SharedBridgeState {
         }
     }
 
-    /// Smart Home: if an app is open inside Koala Mirror's virtual display, bring Koala Mirror's
-    /// ProjectionHomeActivity to front on that display; otherwise send standard AA KEYCODE_HOME (3).
+    /// Return the current Koala Mirror display/apps state, coalescing overlapping polls.
+    pub async fn get_km_state(&self) -> KmState {
+        let Some(_guard) = BusyGuard::try_acquire(&self.km_poll_busy) else {
+            return self.km_cache.read().await.clone();
+        };
+        let state = inspect_koalamirror_display().await;
+        *self.km_cache.write().await = state.clone();
+        state
+    }
+
+    /// Smart Home: when Koala Mirror is active, ALWAYS bring `ProjectionHomeActivity` to front
+    /// on Koala Mirror's virtual display (even if an app is pinned/PiP or Resumed already shows
+    /// ProjectionHomeActivity, so the user stays in Koala Mirror Home instead of being kicked
+    /// out to Android Auto). Only sends AA KEYCODE_HOME (3) when Koala Mirror is not active.
     ///
-    /// Never stalls: `dumpsys`/`am` are bounded by [`SHELL_CMD_TIMEOUT`] and overlapping
-    /// taps are coalesced while a lookup is in flight.
+    /// Never stalls: `dumpsys`/`cmd` are bounded by [`SHELL_CMD_TIMEOUT`] and overlapping taps
+    /// are coalesced by [`km_nav_busy`].
     pub async fn smart_home(&self) {
-        if self.smart_home_busy.swap(true, Ordering::AcqRel) {
+        let Some(_guard) = BusyGuard::try_acquire(&self.km_nav_busy) else {
             return;
-        }
-        if let Some(km_disp) = find_koalamirror_app_display().await {
-            log::info!(
-                "Smart Home -> returning to Koala Mirror Home on virtual display #{}",
-                km_disp
-            );
-            let disp_str = km_disp.to_string();
-            let launched = run_cmd_with_timeout(
-                "am",
-                &[
-                    "start",
-                    "--display",
-                    &disp_str,
-                    "-f",
-                    "0x10200000",
-                    "-n",
-                    "com.koalamirror.launcher/.ProjectionHomeActivity",
-                ],
-            )
-            .await
-            .is_some_and(|o| o.status.success());
-            if launched {
-                self.smart_home_busy.store(false, Ordering::Release);
+        };
+        let km = inspect_koalamirror_display().await;
+        *self.km_cache.write().await = km.clone();
+        if km.active {
+            if let Some(km_disp) = km.display_id {
+                log::info!(
+                    "Smart Home -> bringing Koala Mirror Home to front on virtual display #{}",
+                    km_disp
+                );
+                if let Err(e) = km_launch_home(km_disp).await {
+                    log::warn!("Smart Home: Koala Mirror home launch failed: {}", e);
+                }
                 return;
             }
-            log::warn!("Smart Home: Koala Mirror launch failed/timed out -> falling back to AA HOME");
         }
         self.send_keycode(3).await;
-        self.smart_home_busy.store(false, Ordering::Release);
+    }
+
+    /// Smart Back: when Koala Mirror is active, inject `KEYCODE_BACK (4)` directly into Koala
+    /// Mirror's virtual display via `input -d <DISPLAY_ID> keyevent 4`. Only falls back to AA
+    /// `KEYCODE_BACK (4)` when Koala Mirror is not active.
+    pub async fn smart_back(&self) {
+        let Some(_guard) = BusyGuard::try_acquire(&self.km_nav_busy) else {
+            return;
+        };
+        let km = inspect_koalamirror_display().await;
+        *self.km_cache.write().await = km.clone();
+        if km.active {
+            if let Some(km_disp) = km.display_id {
+                log::info!(
+                    "Smart Back -> injecting KEYCODE_BACK into Koala Mirror virtual display #{}",
+                    km_disp
+                );
+                let disp_str = km_disp.to_string();
+                match run_cmd_with_timeout("input", &["-d", &disp_str, "keyevent", "4"]).await {
+                    Some(out) if out.status.success() => {}
+                    Some(out) => {
+                        log::warn!(
+                            "Smart Back: `input -d {} keyevent 4` failed: {}",
+                            km_disp,
+                            cmd_error_detail(&out)
+                        );
+                    }
+                    None => {
+                        log::warn!("Smart Back: `input -d {} keyevent 4` timed out", km_disp);
+                    }
+                }
+                return;
+            }
+        }
+        self.send_keycode(4).await;
+    }
+
+    /// Focus / maximize an opened app fullscreen (`--windowingMode 1`) on Koala Mirror's display.
+    pub async fn km_focus(
+        &self,
+        component: Option<&str>,
+        task_id: Option<u32>,
+    ) -> Result<(), KmActionError> {
+        if let Some(comp) = component {
+            if !is_valid_component(comp) {
+                return Err(KmActionError::BadRequest(format!(
+                    "Invalid component '{}'",
+                    comp
+                )));
+            }
+        }
+        let Some(_guard) = BusyGuard::try_acquire(&self.km_nav_busy) else {
+            return Err(KmActionError::Busy("Another Koala Mirror action is in progress".into()));
+        };
+        let km = inspect_koalamirror_display().await;
+        *self.km_cache.write().await = km.clone();
+        let km_disp = match (km.active, km.display_id) {
+            (true, Some(d)) => d,
+            _ => return Err(KmActionError::NotActive("Koala Mirror is not active".into())),
+        };
+
+        let target_comp = if let Some(comp) = component {
+            comp.to_string()
+        } else if let Some(tid) = task_id {
+            km.apps
+                .iter()
+                .find(|a| a.task_id == tid)
+                .map(|a| a.component.clone())
+                .filter(|c| is_valid_component(c))
+                .ok_or_else(|| {
+                    KmActionError::NotFound(format!(
+                        "Task #{} not found on Koala Mirror display",
+                        tid
+                    ))
+                })?
+        } else {
+            return Err(KmActionError::BadRequest(
+                "Missing component or task_id".into(),
+            ));
+        };
+
+        log::info!(
+            "KM Focus -> maximizing '{}' on display #{}",
+            target_comp,
+            km_disp
+        );
+        let disp_str = km_disp.to_string();
+        let out = run_cmd_with_timeout(
+            "cmd",
+            &[
+                "activity",
+                "start",
+                "--display",
+                &disp_str,
+                "-f",
+                "0x10200000",
+                "--windowingMode",
+                "1",
+                "-n",
+                &target_comp,
+            ],
+        )
+        .await
+        .ok_or_else(|| KmActionError::Failed("Command timed out".into()))?;
+        if !out.status.success() {
+            return Err(KmActionError::Failed(cmd_error_detail(&out)));
+        }
+        Ok(())
+    }
+
+    /// Minimize the current Koala Mirror app by bringing `ProjectionHomeActivity` to front.
+    pub async fn km_minimize(&self) -> Result<(), KmActionError> {
+        let Some(_guard) = BusyGuard::try_acquire(&self.km_nav_busy) else {
+            return Err(KmActionError::Busy("Another Koala Mirror action is in progress".into()));
+        };
+        let km = inspect_koalamirror_display().await;
+        *self.km_cache.write().await = km.clone();
+        let km_disp = match (km.active, km.display_id) {
+            (true, Some(d)) => d,
+            _ => return Err(KmActionError::NotActive("Koala Mirror is not active".into())),
+        };
+        log::info!(
+            "KM Minimize -> returning to Koala Mirror Home on display #{}",
+            km_disp
+        );
+        km_launch_home(km_disp).await.map_err(KmActionError::Failed)
+    }
+
+    /// Close an opened non-protected task on Koala Mirror's virtual display via `cmd activity stack remove`.
+    pub async fn km_close(
+        &self,
+        task_id: Option<u32>,
+        package: Option<&str>,
+        component: Option<&str>,
+    ) -> Result<(), KmActionError> {
+        if package.is_some_and(is_protected_package)
+            || component
+                .and_then(|c| c.split_once('/').map(|(p, _)| p))
+                .is_some_and(is_protected_package)
+        {
+            return Err(KmActionError::Forbidden(
+                "Refusing to close protected package".into(),
+            ));
+        }
+        let tid = task_id.ok_or_else(|| KmActionError::BadRequest("Missing task_id".into()))?;
+        let Some(_guard) = BusyGuard::try_acquire(&self.km_nav_busy) else {
+            return Err(KmActionError::Busy("Another Koala Mirror action is in progress".into()));
+        };
+        let km = inspect_koalamirror_display().await;
+        *self.km_cache.write().await = km.clone();
+        if !km.active {
+            return Err(KmActionError::NotActive("Koala Mirror is not active".into()));
+        }
+        if km.home_task_id == Some(tid) {
+            return Err(KmActionError::Forbidden(
+                "Refusing to close Koala Mirror Home".into(),
+            ));
+        }
+        let target_app = km.apps.iter().find(|a| a.task_id == tid).ok_or_else(|| {
+            KmActionError::NotFound(format!(
+                "Task #{} is not an open user app on Koala Mirror",
+                tid
+            ))
+        })?;
+        if is_protected_package(&target_app.package) {
+            return Err(KmActionError::Forbidden(
+                "Refusing to close protected package".into(),
+            ));
+        }
+
+        log::info!(
+            "KM Close -> removing task #{} ({}) from Koala Mirror",
+            tid,
+            target_app.package
+        );
+        let tid_str = tid.to_string();
+        let out = run_cmd_with_timeout("cmd", &["activity", "stack", "remove", &tid_str])
+            .await
+            .ok_or_else(|| KmActionError::Failed("Command timed out".into()))?;
+        if !out.status.success() {
+            return Err(KmActionError::Failed(cmd_error_detail(&out)));
+        }
+        Ok(())
+    }
+
+    async fn is_icon_neg_cached(&self, pkg: &str) -> bool {
+        let neg = self.icon_neg_cache.read().await;
+        neg.get(pkg)
+            .is_some_and(|ts| ts.elapsed() < KM_ICON_NEG_TTL)
+    }
+
+    async fn record_icon_miss(&self, pkg: &str) {
+        let mut neg = self.icon_neg_cache.write().await;
+        let now = Instant::now();
+        neg.retain(|_, ts| now.saturating_duration_since(*ts) < KM_ICON_NEG_TTL);
+        if neg.len() >= 256 {
+            neg.clear();
+        }
+        neg.insert(pkg.to_string(), now);
+    }
+
+    /// Return cached 96x96 launcher PNG bytes for `pkg`, or extract on demand via `IconExtractor.dex`.
+    pub async fn get_or_extract_km_icon(&self, pkg: &str) -> Result<Vec<u8>, KmIconError> {
+        self.get_or_extract_km_icon_in(pkg, Path::new(KM_ICON_CACHE_DIR), KM_ICON_DEX_PATH)
+            .await
+    }
+
+    async fn get_or_extract_km_icon_in(
+        &self,
+        pkg: &str,
+        cache_dir: &Path,
+        dex_path: &str,
+    ) -> Result<Vec<u8>, KmIconError> {
+        if !is_valid_package(pkg) {
+            return Err(KmIconError::BadRequest(format!(
+                "Invalid package '{}'",
+                pkg
+            )));
+        }
+
+        let out_path = cache_dir.join(format!("{}.png", pkg));
+
+        // Fast path: already cached on disk (zero subprocess overhead).
+        if let Ok(bytes) = tokio::fs::read(&out_path).await {
+            if bytes.len() > KM_ICON_MIN_BYTES {
+                return Ok(bytes);
+            }
+        }
+
+        if self.is_icon_neg_cached(pkg).await {
+            return Err(KmIconError::NotFound(format!(
+                "Icon unavailable for '{}'",
+                pkg
+            )));
+        }
+
+        // Serialize `app_process64` invocations so parallel browser requests never spawn concurrent JVMs.
+        let _guard = self.icon_lock.lock().await;
+
+        // Double-checked locking: re-check disk cache and negative cache after acquiring the lock.
+        if let Ok(bytes) = tokio::fs::read(&out_path).await {
+            if bytes.len() > KM_ICON_MIN_BYTES {
+                return Ok(bytes);
+            }
+        }
+        if self.is_icon_neg_cached(pkg).await {
+            return Err(KmIconError::NotFound(format!(
+                "Icon unavailable for '{}'",
+                pkg
+            )));
+        }
+
+        if let Err(e) = tokio::fs::create_dir_all(cache_dir).await {
+            log::warn!("Failed to create icon cache dir {:?}: {}", cache_dir, e);
+        }
+
+        let classpath = format!("-Djava.class.path={}", dex_path);
+        let out_path_str = out_path.to_string_lossy().into_owned();
+        let child = tokio::process::Command::new("app_process64")
+            .args([
+                classpath.as_str(),
+                "/",
+                "IconExtractor",
+                pkg,
+                out_path_str.as_str(),
+                "96",
+            ])
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output();
+
+        match tokio::time::timeout(KM_ICON_TIMEOUT, child).await {
+            Ok(Ok(out)) if out.status.success() => match tokio::fs::read(&out_path).await {
+                Ok(bytes) if bytes.len() > KM_ICON_MIN_BYTES => Ok(bytes),
+                Ok(_) => {
+                    self.record_icon_miss(pkg).await;
+                    log::warn!(
+                        "IconExtractor succeeded for '{}' but PNG file is missing or too small",
+                        pkg
+                    );
+                    Err(KmIconError::NotFound(format!(
+                        "Icon unavailable for '{}'",
+                        pkg
+                    )))
+                }
+                Err(e) => {
+                    self.record_icon_miss(pkg).await;
+                    log::warn!("Failed to read extracted icon {:?}: {}", out_path, e);
+                    Err(KmIconError::Failed(format!(
+                        "Failed to read extracted icon: {}",
+                        e
+                    )))
+                }
+            },
+            Ok(Ok(out)) => {
+                self.record_icon_miss(pkg).await;
+                let detail = cmd_error_detail(&out);
+                log::warn!("IconExtractor failed for '{}': {}", pkg, detail);
+                if detail.contains("NameNotFoundException")
+                    || detail.contains("NotFoundException")
+                    || detail.contains("No icon resource")
+                {
+                    Err(KmIconError::NotFound(format!(
+                        "Icon not found for '{}'",
+                        pkg
+                    )))
+                } else {
+                    Err(KmIconError::Failed(format!(
+                        "Icon extraction failed for '{}'",
+                        pkg
+                    )))
+                }
+            }
+            Ok(Err(e)) => {
+                self.record_icon_miss(pkg).await;
+                log::warn!("Failed to run app_process64 for '{}': {}", pkg, e);
+                Err(KmIconError::Failed(format!(
+                    "Failed to invoke icon extractor: {}",
+                    e
+                )))
+            }
+            Err(_) => {
+                self.record_icon_miss(pkg).await;
+                log::warn!(
+                    "IconExtractor timed out after {:?} for '{}'",
+                    KM_ICON_TIMEOUT,
+                    pkg
+                );
+                Err(KmIconError::Failed("Icon extraction timed out".into()))
+            }
+        }
     }
 
     pub async fn set_night_mode(&self, night: bool) {
@@ -471,25 +937,77 @@ impl SharedBridgeState {
         self.send_aa_message(AndroidAutoMessage::Sensor(se)).await;
     }
 
-    pub async fn request_keyframe(&self) {
-        let now_ms = now_micros() / 1000;
-        let prev = self.last_kf_toggle_ms.load(Ordering::Relaxed);
-        // compare_exchange so concurrent callers (lag + new client) can't both toggle focus
-        if now_ms.saturating_sub(prev) < 1200
-            || self
-                .last_kf_toggle_ms
-                .compare_exchange(prev, now_ms, Ordering::AcqRel, Ordering::Relaxed)
-                .is_err()
-        {
-            return;
-        }
-
+    async fn do_keyframe_toggle(&self) {
         self.video_paused.store(false, Ordering::Relaxed);
+        self.video_stats.note_kf_toggle();
         self.send_aa_message(AndroidAutoMessage::VideoFocus(false))
             .await;
         tokio::time::sleep(Duration::from_millis(35)).await;
         self.send_aa_message(AndroidAutoMessage::VideoFocus(true))
             .await;
+    }
+
+    pub async fn request_keyframe(self: &Arc<Self>) {
+        self.request_keyframe_with_cooldown(KF_COOLDOWN_MS).await;
+    }
+
+    async fn request_keyframe_with_cooldown(self: &Arc<Self>, cooldown_ms: u64) {
+        self.video_stats.kf_requests.fetch_add(1, Ordering::Relaxed);
+        let now_ms = epoch_ms();
+        let prev = self.last_kf_toggle_ms.load(Ordering::Acquire);
+        // compare_exchange so concurrent callers (lag + new client) can't both toggle focus
+        if now_ms.saturating_sub(prev) >= cooldown_ms
+            && self
+                .last_kf_toggle_ms
+                .compare_exchange(prev, now_ms, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+        {
+            self.do_keyframe_toggle().await;
+            return;
+        }
+
+        // Inside cooldown: coalesce and schedule a single deferred retry so a lagged client is
+        // never stranded waiting for an IDR if no fresh IDR arrives in the meantime.
+        self.video_stats.kf_coalesced.fetch_add(1, Ordering::Relaxed);
+        let idr_now = self.video_stats.idr_rx.load(Ordering::Relaxed);
+        self.kf_pending_idr_count.store(idr_now, Ordering::Release);
+        if self.kf_deferred_scheduled.swap(true, Ordering::AcqRel) {
+            return;
+        }
+
+        let st = self.clone();
+        tokio::spawn(async move {
+            let last = st.last_kf_toggle_ms.load(Ordering::Acquire);
+            let elapsed = epoch_ms().saturating_sub(last);
+            let wait_ms = cooldown_ms.saturating_sub(elapsed).max(20);
+            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+
+            // Read target IDR count before clearing scheduled flag so concurrent requesters can re-arm.
+            let target_idr = st.kf_pending_idr_count.load(Ordering::Acquire);
+            st.kf_deferred_scheduled.store(false, Ordering::Release);
+
+            // Skip toggle if a fresh IDR already arrived since the request or no viewers remain.
+            if st.video_stats.idr_rx.load(Ordering::Relaxed) > target_idr {
+                return;
+            }
+            if st.active_clients.load(Ordering::Relaxed) == 0
+                || !st.video_ready.load(Ordering::Relaxed)
+                || st.exit_requested.load(Ordering::Relaxed)
+            {
+                return;
+            }
+
+            let now = epoch_ms();
+            let prev = st.last_kf_toggle_ms.load(Ordering::Acquire);
+            if now.saturating_sub(prev) >= cooldown_ms
+                && st
+                    .last_kf_toggle_ms
+                    .compare_exchange(prev, now, Ordering::AcqRel, Ordering::Relaxed)
+                    .is_ok()
+            {
+                st.do_keyframe_toggle().await;
+            }
+        });
     }
 
     pub async fn resume_video_if_paused(&self) {
@@ -569,44 +1087,570 @@ async fn run_cmd_with_timeout(prog: &str, args: &[&str]) -> Option<std::process:
     }
 }
 
-async fn find_koalamirror_app_display() -> Option<u32> {
-    let out = run_cmd_with_timeout("dumpsys", &["activity", "activities"]).await?;
-    let txt = String::from_utf8_lossy(&out.stdout);
-    let mut cur_disp: Option<u32> = None;
-    let mut km_disp: Option<u32> = None;
-    let mut resumed_is_km_home = false;
+fn cmd_error_detail(out: &std::process::Output) -> String {
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if !stderr.is_empty() {
+        return stderr;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !stdout.is_empty() {
+        return stdout;
+    }
+    format!("exit status {:?}", out.status.code())
+}
+
+async fn km_launch_home(display_id: u32) -> Result<(), String> {
+    let disp_str = display_id.to_string();
+    let out = run_cmd_with_timeout(
+        "cmd",
+        &[
+            "activity",
+            "start",
+            "--display",
+            &disp_str,
+            "-f",
+            "0x10200000",
+            "-n",
+            KM_HOME_COMPONENT,
+        ],
+    )
+    .await
+    .ok_or_else(|| "Command timed out".to_string())?;
+    if !out.status.success() {
+        return Err(cmd_error_detail(&out));
+    }
+    Ok(())
+}
+
+/// Packages that must never be removed by `km_close` or listed as closable user apps.
+pub fn is_protected_package(pkg: &str) -> bool {
+    pkg == "com.koalamirror.launcher"
+        || pkg == "com.koalamirror.auto"
+        || pkg.starts_with("com.koalamirror.")
+        || pkg == "com.google.android.projection.gearhead"
+}
+
+/// Strict validator for Android package names used in icon cache paths and `app_process64` args.
+/// Requires length 3..=128, only `[A-Za-z0-9._]`, at least one `.`, no `..`, and no leading/trailing `.`.
+pub fn is_valid_package(pkg: &str) -> bool {
+    let len = pkg.len();
+    if !(3..=128).contains(&len) {
+        return false;
+    }
+    if !pkg
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
+    {
+        return false;
+    }
+    pkg.contains('.') && !pkg.starts_with('.') && !pkg.ends_with('.') && !pkg.contains("..")
+}
+
+/// Strict validator for Android component names (`pkg/.Activity` or `pkg/full.Class`).
+/// Rejects shell metacharacters, leading dashes, extra slashes, and malformed segments.
+pub fn is_valid_component(comp: &str) -> bool {
+    if comp.is_empty() || comp.len() > 256 {
+        return false;
+    }
+    if !comp
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'$' | b'/'))
+    {
+        return false;
+    }
+    let Some((pkg, cls)) = comp.split_once('/') else {
+        return false;
+    };
+    if cls.contains('/') {
+        return false;
+    }
+    if pkg.is_empty()
+        || !pkg.contains('.')
+        || pkg.starts_with('.')
+        || pkg.ends_with('.')
+        || pkg.contains("..")
+        || pkg.contains('$')
+    {
+        return false;
+    }
+    if cls.is_empty() || cls.ends_with('.') || cls.contains("..") {
+        return false;
+    }
+    true
+}
+
+/// Derive a clean, zero-subprocess display label from an Android package name.
+pub fn friendly_app_label(pkg: &str) -> String {
+    match pkg {
+        "com.google.android.youtube" => return "YouTube".into(),
+        "com.google.android.apps.youtube.music" => return "YouTube Music".into(),
+        "com.google.android.youtube.tv" => return "YouTube TV".into(),
+        "app.revanced.android.youtube" => return "YouTube ReVanced".into(),
+        "com.vanced.android.youtube" => return "YouTube Vanced".into(),
+        "com.teamsmart.videomanager.tv"
+        | "com.liskovsoft.smarttubetv"
+        | "com.liskovsoft.smarttubetv.beta" => return "SmartTube".into(),
+        "com.netflix.mediaclient" => return "Netflix".into(),
+        "com.disney.disneyplus" => return "Disney+".into(),
+        "com.amazon.avod.thirdpartyclient" => return "Prime Video".into(),
+        "com.hbo.hbonow" | "com.wbd.stream" => return "Max".into(),
+        "tv.twitch.android.app" => return "Twitch".into(),
+        "com.plexapp.android" => return "Plex".into(),
+        "com.jellyfin.mobile" => return "Jellyfin".into(),
+        "com.stremio.one" => return "Stremio".into(),
+        "org.videolan.vlc" => return "VLC".into(),
+        "com.mxtech.videoplayer.ad" | "com.mxtech.videoplayer.pro" => return "MX Player".into(),
+        "com.spotify.music" => return "Spotify".into(),
+        "com.apple.android.music" => return "Apple Music".into(),
+        "com.aspiro.tidal" => return "TIDAL".into(),
+        "com.soundcloud.android" => return "SoundCloud".into(),
+        "com.audible.application" => return "Audible".into(),
+        "com.android.chrome" | "com.chrome.beta" | "com.chrome.dev" => return "Chrome".into(),
+        "com.brave.browser" => return "Brave".into(),
+        "org.mozilla.firefox" => return "Firefox".into(),
+        "com.microsoft.emmx" => return "Edge".into(),
+        "com.google.android.apps.maps" => return "Google Maps".into(),
+        "com.waze" => return "Waze".into(),
+        "com.whatsapp" => return "WhatsApp".into(),
+        "org.telegram.messenger" | "org.telegram.messenger.web" => return "Telegram".into(),
+        "com.discord" => return "Discord".into(),
+        "com.instagram.android" => return "Instagram".into(),
+        "com.zhiliaoapp.musically" | "com.ss.android.ugc.trill" => return "TikTok".into(),
+        "com.twitter.android" => return "X".into(),
+        "com.reddit.frontpage" => return "Reddit".into(),
+        "com.facebook.katana" => return "Facebook".into(),
+        "com.facebook.orca" => return "Messenger".into(),
+        "com.google.android.gm" => return "Gmail".into(),
+        "com.google.android.apps.photos" => return "Google Photos".into(),
+        "com.android.settings" => return "Settings".into(),
+        "com.android.vending" => return "Play Store".into(),
+        "com.openai.chatgpt" => return "ChatGPT".into(),
+        "com.google.android.apps.bard" => return "Gemini".into(),
+        "com.tesla.tesla" | "com.teslamotors.tesla" => return "Tesla".into(),
+        "com.abrp.app" | "com.iternio.abrpapp" => return "ABRP".into(),
+        "com.plugshare.android" | "com.xatori.Plugshare" => return "PlugShare".into(),
+        _ => {}
+    }
+
+    const GENERIC_SUFFIXES: &[&str] = &[
+        "android", "app", "apps", "mobile", "client", "main", "web", "pro", "plus", "free",
+        "lite", "beta", "release", "activity", "ui",
+    ];
+    const GENERIC_PREFIXES: &[&str] = &[
+        "com", "org", "net", "io", "app", "tv", "me", "co", "de", "uk", "fr", "google", "android",
+        "apps",
+    ];
+
+    let mut segs: Vec<&str> = pkg.split('.').filter(|s| !s.is_empty()).collect();
+    while segs.len() > 1
+        && segs
+            .last()
+            .is_some_and(|s| GENERIC_SUFFIXES.contains(&s.to_ascii_lowercase().as_str()))
+    {
+        segs.pop();
+    }
+    while segs.len() > 1
+        && segs
+            .first()
+            .is_some_and(|s| GENERIC_PREFIXES.contains(&s.to_ascii_lowercase().as_str()))
+    {
+        segs.remove(0);
+    }
+
+    let raw = segs.last().copied().unwrap_or(pkg);
+    let words: Vec<String> = raw
+        .split(['_', '-'])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut chars = w.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect();
+    if words.is_empty() {
+        pkg.to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
+fn is_km_home_marker(line: &str) -> bool {
+    line.contains("com.koalamirror.launcher/.ProjectionHomeActivity")
+        || line.contains("com.koalamirror.launcher/com.koalamirror.launcher.ProjectionHomeActivity")
+        || line.contains("com.koalamirror.launcher.ProjectionHomeActivity")
+        || line.contains("com.koalamirror.launcher.projection")
+}
+
+fn is_km_home_component(comp: &str) -> bool {
+    comp == KM_HOME_COMPONENT
+        || comp == "com.koalamirror.launcher/com.koalamirror.launcher.ProjectionHomeActivity"
+        || (comp.starts_with("com.koalamirror.launcher/") && comp.contains("ProjectionHomeActivity"))
+}
+
+/// Extract `(component, task_id, finishing)` from an `ActivityRecord{...}` substring.
+fn parse_activity_record(line: &str) -> Option<(String, Option<u32>, bool)> {
+    let start = line.find("ActivityRecord{")? + "ActivityRecord{".len();
+    let rest = &line[start..];
+    let body = match rest.find('}') {
+        Some(end) => &rest[..end],
+        None => rest,
+    };
+    let mut comp: Option<String> = None;
+    let mut task_id: Option<u32> = None;
+    let mut finishing = false;
+    for tok in body.split_whitespace() {
+        if comp.is_none() && is_valid_component(tok) {
+            comp = Some(tok.to_string());
+        } else if let Some(digits) = tok.strip_prefix('t') {
+            if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                task_id = digits.parse::<u32>().ok();
+            }
+        } else if tok == "f" {
+            finishing = true;
+        }
+    }
+    comp.map(|c| (c, task_id, finishing))
+}
+
+#[derive(Default)]
+struct ParsedTask {
+    task_id: u32,
+    affinity: Option<String>,
+    intent_component: Option<String>,
+    fallback_component: Option<String>,
+    hist: Vec<(u32, String, bool)>, // (hist_index, component, finishing)
+    mode: String,
+    visible: bool,
+}
+
+impl ParsedTask {
+    fn top_component(&self) -> Option<&str> {
+        // Prefer highest Hist index that is not finishing; fall back to highest Hist, then resumed/intent.
+        let best_active = self
+            .hist
+            .iter()
+            .filter(|(_, _, fin)| !*fin)
+            .max_by_key(|(idx, _, _)| *idx);
+        if let Some((_, comp, _)) = best_active {
+            return Some(comp.as_str());
+        }
+        if let Some((_, comp, _)) = self.hist.iter().max_by_key(|(idx, _, _)| *idx) {
+            return Some(comp.as_str());
+        }
+        if let Some(ref comp) = self.fallback_component {
+            return Some(comp.as_str());
+        }
+        self.intent_component.as_deref()
+    }
+}
+
+#[derive(Default)]
+struct ParsedDisplay {
+    is_km: bool,
+    home_task_id: Option<u32>,
+    top_resumed_task_id: Option<u32>,
+    resumed_task_ids: Vec<u32>,
+    tasks: Vec<ParsedTask>,
+}
+
+fn parse_task_header(trimmed: &str) -> Option<ParsedTask> {
+    if !trimmed.starts_with("* Task{") && !trimmed.starts_with("Task{") {
+        return None;
+    }
+    let start = trimmed.find("Task{")? + "Task{".len();
+    let rest = &trimmed[start..];
+    let body = match rest.find('}') {
+        Some(end) => &rest[..end],
+        None => rest,
+    };
+
+    let mut task_id: Option<u32> = None;
+    let mut affinity: Option<String> = None;
+    let mut intent_component: Option<String> = None;
+    let mut mode = String::from("fullscreen");
+    let mut visible = false;
+
+    for tok in body.split_whitespace() {
+        if task_id.is_none() {
+            if let Some(digits) = tok.strip_prefix('#') {
+                if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                    task_id = digits.parse::<u32>().ok();
+                    continue;
+                }
+            }
+        }
+        if let Some(val) = tok.strip_prefix("A=") {
+            let aff = match val.split_once(':') {
+                Some((_, rhs)) => rhs,
+                None => val,
+            };
+            if !aff.is_empty() {
+                affinity = Some(aff.to_string());
+            }
+        } else if let Some(val) = tok.strip_prefix("I=") {
+            if is_valid_component(val) {
+                intent_component = Some(val.to_string());
+            }
+        } else if let Some(val) = tok.strip_prefix("mode=") {
+            if !val.is_empty() {
+                mode = val.to_string();
+            }
+        } else if tok == "visible=true" {
+            visible = true;
+        }
+    }
+
+    Some(ParsedTask {
+        task_id: task_id?,
+        affinity,
+        intent_component,
+        fallback_component: None,
+        hist: Vec::new(),
+        mode,
+        visible,
+    })
+}
+
+/// Parse `* Hist #0: ActivityRecord{...}` or `* Hist  #1: ActivityRecord{...}`.
+fn parse_hist_line(trimmed: &str) -> Option<(u32, String, Option<u32>, bool)> {
+    let rest = trimmed.strip_prefix("* ").unwrap_or(trimmed);
+    let rest = rest.strip_prefix("Hist")?.trim_start();
+    let rest = rest.strip_prefix('#')?;
+    let digits_len = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digits_len == 0 {
+        return None;
+    }
+    let hist_idx = rest[..digits_len].parse::<u32>().ok()?;
+    let after_num = &rest[digits_len..];
+    if !after_num.starts_with(':') {
+        return None;
+    }
+    let (comp, rec_tid, fin) = parse_activity_record(after_num)?;
+    Some((hist_idx, comp, rec_tid, fin))
+}
+
+/// Pure structured parser for `dumpsys activity activities` output across all non-zero displays.
+pub fn parse_koalamirror_dumpsys(txt: &str) -> KmState {
+    let mut displays: BTreeMap<u32, ParsedDisplay> = BTreeMap::new();
+    let mut cur_disp: Option<(u32, usize)> = None;
+    let mut cur_task_id: Option<u32> = None;
 
     for line in txt.lines() {
         let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("Display #") {
-            let num_str: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-            cur_disp = num_str.parse::<u32>().ok();
+        if trimmed.is_empty() {
             continue;
         }
-        if let Some(d) = cur_disp {
-            if d == 0 {
+        let indent = line.len() - line.trim_start().len();
+
+        if let Some(rest) = trimmed.strip_prefix("Display #") {
+            let num_str: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(d) = num_str.parse::<u32>() {
+                cur_disp = Some((d, indent));
+                cur_task_id = None;
+                if d != 0 {
+                    displays.entry(d).or_default();
+                }
                 continue;
             }
-            if (trimmed.starts_with("Resumed:") || trimmed.starts_with("topResumedActivity="))
-                && trimmed.contains("ProjectionHomeActivity")
-            {
-                km_disp = Some(d);
-                resumed_is_km_home = true;
+        }
+
+        let Some((d, disp_indent)) = cur_disp else {
+            continue;
+        };
+        if indent <= disp_indent {
+            cur_disp = None;
+            cur_task_id = None;
+            continue;
+        }
+        if d == 0 {
+            continue;
+        }
+
+        let disp = displays.entry(d).or_default();
+        if is_km_home_marker(trimmed) {
+            disp.is_km = true;
+        }
+
+        if let Some(task) = parse_task_header(trimmed) {
+            let tid = task.task_id;
+            let is_home_task = task.affinity.as_deref().is_some_and(|a| {
+                a == "com.koalamirror.launcher.projection" || a == "com.koalamirror.launcher"
+            }) || task
+                .intent_component
+                .as_deref()
+                .is_some_and(is_km_home_component);
+            if is_home_task {
+                disp.is_km = true;
+                disp.home_task_id = Some(tid);
             }
-            if trimmed.contains("com.koalamirror.launcher/.ProjectionHomeActivity")
-                || trimmed.contains("com.koalamirror.launcher.ProjectionHomeActivity")
-            {
-                if km_disp != Some(d) {
-                    km_disp = Some(d);
+            if let Some(existing) = disp.tasks.iter_mut().find(|t| t.task_id == tid) {
+                existing.mode = task.mode;
+                existing.visible = task.visible;
+                if existing.affinity.is_none() {
+                    existing.affinity = task.affinity;
+                }
+                if existing.intent_component.is_none() {
+                    existing.intent_component = task.intent_component;
+                }
+            } else {
+                disp.tasks.push(task);
+            }
+            cur_task_id = Some(tid);
+            continue;
+        }
+
+        if let Some((hist_idx, comp, rec_tid, fin)) = parse_hist_line(trimmed) {
+            let target_tid = rec_tid.or(cur_task_id);
+            if is_km_home_component(&comp) {
+                disp.is_km = true;
+                if let Some(tid) = target_tid {
+                    disp.home_task_id = Some(tid);
+                }
+            }
+            if let Some(tid) = target_tid {
+                if let Some(task) = disp.tasks.iter_mut().find(|t| t.task_id == tid) {
+                    task.hist.push((hist_idx, comp, fin));
+                }
+            }
+            continue;
+        }
+
+        if trimmed.starts_with("topResumedActivity=") {
+            if let Some((comp, rec_tid, _)) = parse_activity_record(trimmed) {
+                if is_km_home_component(&comp) {
+                    disp.is_km = true;
+                    if rec_tid.is_some() {
+                        disp.home_task_id = rec_tid;
+                    }
+                }
+                disp.top_resumed_task_id = rec_tid;
+                if let Some(tid) = rec_tid {
+                    if let Some(task) = disp.tasks.iter_mut().find(|t| t.task_id == tid) {
+                        if task.fallback_component.is_none() {
+                            task.fallback_component = Some(comp);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+
+        if trimmed.starts_with("Resumed:")
+            || trimmed.starts_with("ResumedActivity:")
+            || trimmed.starts_with("mResumedActivity:")
+        {
+            if let Some((comp, rec_tid, _)) = parse_activity_record(trimmed) {
+                if is_km_home_component(&comp) {
+                    disp.is_km = true;
+                    if disp.home_task_id.is_none() && rec_tid.is_some() {
+                        disp.home_task_id = rec_tid;
+                    }
+                }
+                if let Some(tid) = rec_tid {
+                    if !disp.resumed_task_ids.contains(&tid) {
+                        disp.resumed_task_ids.push(tid);
+                    }
+                    if let Some(task) = disp.tasks.iter_mut().find(|t| t.task_id == tid) {
+                        if task.fallback_component.is_none() {
+                            task.fallback_component = Some(comp);
+                        }
+                    }
                 }
             }
         }
     }
 
-    match (km_disp, resumed_is_km_home) {
-        (Some(d), false) => Some(d),
-        _ => None,
+    // Select the Koala Mirror virtual display (prefer one with home_task_id, then highest display_id).
+    let Some((display_id, disp)) = displays
+        .into_iter()
+        .filter(|(_, d)| d.is_km)
+        .max_by_key(|(id, d)| (d.home_task_id.is_some(), *id))
+    else {
+        return KmState::default();
+    };
+
+    let home_task_id = disp.home_task_id.or_else(|| {
+        disp.tasks.iter().find_map(|t| {
+            let pkg = t
+                .top_component()
+                .and_then(|c| c.split_once('/').map(|(p, _)| p))
+                .or(t.affinity.as_deref());
+            if pkg.is_some_and(|p| p == "com.koalamirror.launcher" || p == "com.koalamirror.launcher.projection") {
+                Some(t.task_id)
+            } else {
+                None
+            }
+        })
+    });
+
+    let focused_task_id: Option<u32> = if disp.top_resumed_task_id.is_some() {
+        disp.top_resumed_task_id
+    } else if !disp.resumed_task_ids.is_empty() {
+        // Under multi-resume (e.g. PiP + fullscreen app), prefer a non-pinned non-home resumed task.
+        disp.resumed_task_ids
+            .iter()
+            .copied()
+            .find(|tid| {
+                Some(*tid) != home_task_id
+                    && disp
+                        .tasks
+                        .iter()
+                        .find(|t| t.task_id == *tid)
+                        .is_some_and(|t| t.mode != "pinned")
+            })
+            .or_else(|| {
+                home_task_id.filter(|hid| disp.resumed_task_ids.contains(hid))
+            })
+            .or_else(|| disp.resumed_task_ids.first().copied())
+    } else {
+        disp.tasks
+            .iter()
+            .find(|t| t.visible && t.mode != "pinned")
+            .map(|t| t.task_id)
+    };
+
+    let mut apps = Vec::new();
+    for task in &disp.tasks {
+        if Some(task.task_id) == home_task_id {
+            continue;
+        }
+        let Some(component) = task.top_component() else {
+            continue;
+        };
+        let Some((pkg, _)) = component.split_once('/') else {
+            continue;
+        };
+        if is_protected_package(pkg) {
+            continue;
+        }
+        apps.push(KmAppInfo {
+            task_id: task.task_id,
+            package: pkg.to_string(),
+            component: component.to_string(),
+            label: friendly_app_label(pkg),
+            mode: task.mode.clone(),
+            visible: task.visible,
+            focused: focused_task_id == Some(task.task_id),
+        });
     }
+
+    KmState {
+        active: true,
+        display_id: Some(display_id),
+        home_task_id,
+        apps,
+    }
+}
+
+/// Inspect live Android activity stacks (bounded by [`SHELL_CMD_TIMEOUT`]) for Koala Mirror.
+pub async fn inspect_koalamirror_display() -> KmState {
+    let Some(out) = run_cmd_with_timeout("dumpsys", &["activity", "activities"]).await else {
+        return KmState::default();
+    };
+    let txt = String::from_utf8_lossy(&out.stdout);
+    parse_koalamirror_dumpsys(&txt)
 }
 
 fn pack_video_packet(kind: u8, timestamp_us: u64, payload: &[u8]) -> Bytes {
@@ -674,6 +1718,7 @@ impl AndroidAutoVideoChannelTrait for TeslaHeadUnit {
             .fetch_add(data.len() as u64, Ordering::Relaxed);
 
         let info = inspect_annexb(&data);
+        self.shared.video_stats.record_rx(&info, data.len(), timestamp);
 
         if info.sps_nal.is_some() || info.pps_nal.is_some() {
             let mut cache = self.shared.codec_cache.write().await;
@@ -697,15 +1742,14 @@ impl AndroidAutoVideoChannelTrait for TeslaHeadUnit {
                     cache.combined_pkt = Some(cfg_bytes.clone());
                     // Force waiting for next IDR if codec params changed mid-stream
                     if params_changed {
-                        cache.gop_frames.clear();
-                        cache.gop_bytes = 0;
-                        cache.gop_complete = false;
+                        cache.clear_gop();
                     }
                     let seq = self.shared.video_seq.fetch_add(1, Ordering::Relaxed) + 1;
                     let _ = self.shared.video_tx.send(VideoPacket {
                         seq,
                         kind: PKT_CONFIG,
                         bytes: cfg_bytes,
+                        enqueued_at: Instant::now(),
                     });
                 }
             }
@@ -732,14 +1776,12 @@ impl AndroidAutoVideoChannelTrait for TeslaHeadUnit {
                     seq,
                     kind: PKT_KEYFRAME,
                     bytes,
+                    enqueued_at: Instant::now(),
                 };
 
                 {
                     let mut cache = self.shared.codec_cache.write().await;
-                    cache.gop_frames.clear();
-                    cache.gop_bytes = pkt.bytes.len();
-                    cache.gop_frames.push(pkt.clone());
-                    cache.gop_complete = true;
+                    cache.push_keyframe(pkt.clone());
                 }
                 let _ = self.shared.video_tx.send(pkt);
             } else {
@@ -749,21 +1791,11 @@ impl AndroidAutoVideoChannelTrait for TeslaHeadUnit {
                     seq,
                     kind: PKT_DELTA,
                     bytes,
+                    enqueued_at: Instant::now(),
                 };
                 {
                     let mut cache = self.shared.codec_cache.write().await;
-                    if cache.gop_complete {
-                        if cache.gop_frames.len() < 180
-                            && cache.gop_bytes + pkt.bytes.len() <= 6 * 1024 * 1024
-                        {
-                            cache.gop_bytes += pkt.bytes.len();
-                            cache.gop_frames.push(pkt.clone());
-                        } else {
-                            cache.gop_complete = false;
-                            cache.gop_frames.clear();
-                            cache.gop_bytes = 0;
-                        }
-                    }
+                    cache.push_delta(pkt.clone());
                 }
                 let _ = self.shared.video_tx.send(pkt);
             }
@@ -929,6 +1961,7 @@ pub async fn run_aa_connector(
         }
         match tokio::net::TcpStream::connect(&aa_addr).await {
             Ok(stream) => {
+                let _ = stream.set_nodelay(true);
                 conn_failures = 0;
                 log::info!("TCP connected to AA Head Unit Server at {}", aa_addr);
                 let (hu, cmd_tx) = TeslaHeadUnit::new(shared.clone(), layout);
@@ -995,5 +2028,399 @@ pub async fn run_aa_connector(
             }
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_real_device_display24_youtube_pinned_fixture() {
+        let dump = r#"
+ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)
+Display #0 (activities from top to bottom):
+  * Task{11111 #100 type=home A=10001:com.android.launcher U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+    * Hist #0: ActivityRecord{aaa u0 com.android.launcher/.Launcher t100}
+  Resumed: ActivityRecord{aaa u0 com.android.launcher/.Launcher t100}
+Display #24 (activities from top to bottom):
+  * Task{9dec11a #47554 type=standard A=10535:com.google.android.youtube U=0 visible=true visibleRequested=true mode=pinned translucent=false sz=1}
+    * Hist #0: ActivityRecord{... com.google.android.youtube/.app.honeycomb.Shell$HomeActivity t47554}
+  * Task{e8c1e1 #47549 type=standard A=10174:com.koalamirror.launcher.projection U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+    topResumedActivity=ActivityRecord{... com.koalamirror.launcher/.ProjectionHomeActivity t47549}
+    Resumed: ActivityRecord{... com.koalamirror.launcher/.ProjectionHomeActivity t47549}
+
+mFocusedApp=ActivityRecord{aaa u0 com.android.launcher/.Launcher t100}
+"#;
+        let state = parse_koalamirror_dumpsys(dump);
+        assert!(state.active);
+        assert_eq!(state.display_id, Some(24));
+        assert_eq!(state.home_task_id, Some(47549));
+        assert_eq!(state.apps.len(), 1);
+        let yt = &state.apps[0];
+        assert_eq!(yt.task_id, 47554);
+        assert_eq!(yt.package, "com.google.android.youtube");
+        assert_eq!(
+            yt.component,
+            "com.google.android.youtube/.app.honeycomb.Shell$HomeActivity"
+        );
+        assert_eq!(yt.label, "YouTube");
+        assert_eq!(yt.mode, "pinned");
+        assert!(yt.visible);
+        assert!(!yt.focused);
+    }
+
+    #[test]
+    fn parses_fullscreen_app_and_background_app_fixture() {
+        let dump = r#"
+Display #0 (activities from top to bottom):
+  * Task{aa00 #1 type=home A=10001:com.android.launcher U=0 visible=true mode=fullscreen sz=1}
+    * Hist  #0: ActivityRecord{111 u0 com.android.launcher/.Launcher t1}
+Display #24 (activities from top to bottom):
+  * Task{7aa123 #47560 type=standard A=10220:com.spotify.music U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=3}
+    * Hist  #2: ActivityRecord{f00d02 u0 com.spotify.music/.ClosingModalActivity t47560 f}}
+    * Hist  #1: ActivityRecord{c0ffee u0 com.spotify.music/.NowPlayingActivity t47560}
+    * Hist  #0: ActivityRecord{dead00 u0 com.spotify.music/.MainActivity t47560}
+  * Task{9dec11a #47554 type=standard A=10535:com.google.android.youtube U=0 visible=false visibleRequested=false mode=fullscreen translucent=false sz=1}
+    * Hist  #0: ActivityRecord{beef01 u0 com.google.android.youtube/.app.honeycomb.Shell$HomeActivity t47554}
+  * Task{e8c1e1 #47549 type=standard A=10174:com.koalamirror.launcher.projection U=0 visible=false visibleRequested=false mode=fullscreen translucent=false sz=1}
+    * Hist  #0: ActivityRecord{cafe01 u0 com.koalamirror.launcher/.ProjectionHomeActivity t47549}
+  Resumed activities in task display areas (from top to bottom):
+    Resumed: ActivityRecord{c0ffee u0 com.spotify.music/.NowPlayingActivity t47560}
+  ResumedActivity: ActivityRecord{c0ffee u0 com.spotify.music/.NowPlayingActivity t47560}
+"#;
+        let state = parse_koalamirror_dumpsys(dump);
+        assert!(state.active);
+        assert_eq!(state.display_id, Some(24));
+        assert_eq!(state.home_task_id, Some(47549));
+        assert_eq!(state.apps.len(), 2);
+
+        let sp = &state.apps[0];
+        assert_eq!(sp.task_id, 47560);
+        assert_eq!(sp.package, "com.spotify.music");
+        // Skips finishing Hist #2 and picks top active Hist #1
+        assert_eq!(sp.component, "com.spotify.music/.NowPlayingActivity");
+        assert_eq!(sp.label, "Spotify");
+        assert_eq!(sp.mode, "fullscreen");
+        assert!(sp.visible);
+        assert!(sp.focused);
+
+        let yt = &state.apps[1];
+        assert_eq!(yt.task_id, 47554);
+        assert_eq!(yt.package, "com.google.android.youtube");
+        assert_eq!(yt.mode, "fullscreen");
+        assert!(!yt.visible);
+        assert!(!yt.focused);
+    }
+
+    #[test]
+    fn parses_km_home_only_and_inactive_and_ignores_display0() {
+        let home_only = r#"
+Display #24 (activities from top to bottom):
+  * Task{e8c1e1 #47549 type=standard A=10174:com.koalamirror.launcher.projection U=0 visible=true mode=fullscreen sz=1}
+    * Hist #0: ActivityRecord{cafe01 u0 com.koalamirror.launcher/.ProjectionHomeActivity t47549}
+  Resumed: ActivityRecord{cafe01 u0 com.koalamirror.launcher/.ProjectionHomeActivity t47549}
+"#;
+        let st = parse_koalamirror_dumpsys(home_only);
+        assert!(st.active);
+        assert_eq!(st.display_id, Some(24));
+        assert_eq!(st.home_task_id, Some(47549));
+        assert!(st.apps.is_empty());
+
+        let inactive = r#"
+Display #0 (activities from top to bottom):
+  * Task{111 #10 type=standard A=10174:com.koalamirror.launcher.projection U=0 visible=true mode=fullscreen sz=1}
+    * Hist #0: ActivityRecord{aaa u0 com.koalamirror.launcher/.ProjectionHomeActivity t10}
+Display #12 (activities from top to bottom):
+  * Task{222 #20 type=standard A=10110:com.google.android.projection.gearhead U=0 visible=true mode=fullscreen sz=1}
+    * Hist #0: ActivityRecord{bbb u0 com.google.android.projection.gearhead/.CarHomeActivity t20}
+"#;
+        let st2 = parse_koalamirror_dumpsys(inactive);
+        assert!(!st2.active);
+        assert_eq!(st2.display_id, None);
+        assert_eq!(st2.home_task_id, None);
+        assert!(st2.apps.is_empty());
+    }
+
+    #[test]
+    fn filters_protected_packages_and_handles_multiresume_pip() {
+        let dump = r#"
+Display #19 (activities from top to bottom):
+  * Task{a1 #501 type=standard A=10535:com.google.android.youtube U=0 visible=true mode=pinned sz=1}
+    * Hist #0: ActivityRecord{11 u0 com.google.android.youtube/.WatchActivity t501}
+  * Task{a2 #502 type=standard A=10540:com.netflix.mediaclient U=0 visible=true mode=fullscreen sz=1}
+    * Hist #0: ActivityRecord{22 u0 com.netflix.mediaclient/.ui.launch.UIWebViewActivity t502}
+  * Task{a3 #503 type=standard A=10174:com.koalamirror.auto U=0 visible=false mode=fullscreen sz=1}
+    * Hist #0: ActivityRecord{33 u0 com.koalamirror.auto/.ServiceActivity t503}
+  * Task{a4 #504 type=standard A=10110:com.google.android.projection.gearhead U=0 visible=false mode=fullscreen sz=1}
+    * Hist #0: ActivityRecord{44 u0 com.google.android.projection.gearhead/.CarHomeActivity t504}
+  * Task{a5 #500 type=standard A=10174:com.koalamirror.launcher.projection U=0 visible=false mode=fullscreen sz=1}
+    * Hist #0: ActivityRecord{55 u0 com.koalamirror.launcher/.ProjectionHomeActivity t500}
+  Resumed activities in task display areas (from top to bottom):
+    Resumed: ActivityRecord{11 u0 com.google.android.youtube/.WatchActivity t501}
+    Resumed: ActivityRecord{22 u0 com.netflix.mediaclient/.ui.launch.UIWebViewActivity t502}
+"#;
+        let st = parse_koalamirror_dumpsys(dump);
+        assert!(st.active);
+        assert_eq!(st.display_id, Some(19));
+        assert_eq!(st.home_task_id, Some(500));
+        assert_eq!(st.apps.len(), 2);
+        assert_eq!(st.apps[0].package, "com.google.android.youtube");
+        assert_eq!(st.apps[0].mode, "pinned");
+        assert!(!st.apps[0].focused);
+        assert_eq!(st.apps[1].package, "com.netflix.mediaclient");
+        assert_eq!(st.apps[1].label, "Netflix");
+        assert!(st.apps[1].focused);
+    }
+
+    #[test]
+    fn component_and_protected_package_validation() {
+        assert!(is_valid_component(
+            "com.google.android.youtube/.app.honeycomb.Shell$HomeActivity"
+        ));
+        assert!(is_valid_component(
+            "com.spotify.music/com.spotify.music.MainActivity"
+        ));
+        assert!(!is_valid_component(""));
+        assert!(!is_valid_component("com.spotify.music"));
+        assert!(!is_valid_component("com.spotify.music/"));
+        assert!(!is_valid_component("/.MainActivity"));
+        assert!(!is_valid_component("com.foo/.Bar;rm -rf /"));
+        assert!(!is_valid_component("com.foo/.Bar$(id)"));
+        assert!(!is_valid_component("--flag/Activity"));
+        assert!(!is_valid_component("com.foo/a/b"));
+        assert!(!is_valid_component("com..foo/.Bar"));
+
+        assert!(is_protected_package("com.koalamirror.launcher"));
+        assert!(is_protected_package("com.koalamirror.auto"));
+        assert!(is_protected_package("com.koalamirror.extra"));
+        assert!(is_protected_package("com.google.android.projection.gearhead"));
+        assert!(!is_protected_package("com.google.android.youtube"));
+        assert!(!is_protected_package("com.spotify.music"));
+    }
+
+    #[test]
+    fn friendly_labels_work() {
+        assert_eq!(friendly_app_label("com.google.android.youtube"), "YouTube");
+        assert_eq!(friendly_app_label("com.spotify.music"), "Spotify");
+        assert_eq!(
+            friendly_app_label("com.example.podcast_player.android"),
+            "Podcast Player"
+        );
+        assert_eq!(friendly_app_label("net.osmand.plus"), "Osmand");
+    }
+
+    #[tokio::test]
+    async fn km_close_refuses_protected_and_focus_rejects_bad_component() {
+        let preset = VideoPreset::from_params("1080p", 30, 200);
+        let shared = SharedBridgeState::new(preset, None, "full".into(), false);
+
+        for pkg in [
+            "com.koalamirror.launcher",
+            "com.koalamirror.auto",
+            "com.koalamirror.custom",
+            "com.google.android.projection.gearhead",
+        ] {
+            let err = shared.km_close(Some(47549), Some(pkg), None).await.unwrap_err();
+            assert!(matches!(err, KmActionError::Forbidden(_)), "expected Forbidden for {}", pkg);
+        }
+
+        let err = shared
+            .km_close(
+                Some(47549),
+                None,
+                Some("com.koalamirror.launcher/.ProjectionHomeActivity"),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, KmActionError::Forbidden(_)));
+
+        let err = shared
+            .km_focus(Some("com.evil/.Act;reboot"), Some(1))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, KmActionError::BadRequest(_)));
+
+        let err = shared.km_focus(Some("no_slash"), None).await.unwrap_err();
+        assert!(matches!(err, KmActionError::BadRequest(_)));
+    }
+
+    #[test]
+    fn validates_android_package_names() {
+        assert!(is_valid_package("a.b"));
+        assert!(is_valid_package("com.waze"));
+        assert!(is_valid_package("com.google.android.youtube"));
+        assert!(is_valid_package("com.brave.browser"));
+        assert!(is_valid_package("com.example.foo_bar2"));
+        assert!(is_valid_package(&format!("com.{}", "a".repeat(124)))); // exactly 128 bytes
+
+        assert!(!is_valid_package(""));
+        assert!(!is_valid_package("a."));
+        assert!(!is_valid_package("ab"));
+        assert!(!is_valid_package("nodotpkg"));
+        assert!(!is_valid_package(".com.foo"));
+        assert!(!is_valid_package("com.foo."));
+        assert!(!is_valid_package("com..foo"));
+        assert!(!is_valid_package("../etc/passwd"));
+        assert!(!is_valid_package("com.foo/bar"));
+        assert!(!is_valid_package("com.foo;rm"));
+        assert!(!is_valid_package("com.foo-bar"));
+        assert!(!is_valid_package("com.foo$bar"));
+        assert!(!is_valid_package("com.foo bar"));
+        assert!(!is_valid_package(&format!("com.{}", "a".repeat(125)))); // 129 bytes > 128
+    }
+
+    #[tokio::test]
+    async fn km_icon_validates_caches_and_neg_caches() {
+        let preset = VideoPreset::from_params("1080p", 30, 200);
+        let shared = SharedBridgeState::new(preset, None, "full".into(), false);
+        let dir = std::env::temp_dir().join(format!("taa-icon-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Invalid package -> BadRequest
+        let err = shared
+            .get_or_extract_km_icon_in("../evil", &dir, KM_ICON_DEX_PATH)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, KmIconError::BadRequest(_)));
+
+        // Pre-populated valid cached PNG (> 64 bytes) -> fast-path Ok without subprocess
+        let fake_png: Vec<u8> = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]
+            .into_iter()
+            .chain(std::iter::repeat_n(0x42u8, 128))
+            .collect();
+        std::fs::write(dir.join("com.example.cached.png"), &fake_png).unwrap();
+        let got = shared
+            .get_or_extract_km_icon_in("com.example.cached", &dir, KM_ICON_DEX_PATH)
+            .await
+            .unwrap();
+        assert_eq!(got, fake_png);
+
+        // Negative cache hit -> immediate NotFound without spawning app_process64
+        shared.record_icon_miss("com.example.missing").await;
+        let err = shared
+            .get_or_extract_km_icon_in("com.example.missing", &dir, KM_ICON_DEX_PATH)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, KmIconError::NotFound(_)));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn video_fps_proto_enum_matches_wire_protocol() {
+        use android_auto::protobuf::Enum as ProtoEnum;
+        assert_eq!(Wifi::video_fps::Enum::NONE.value(), 0);
+        assert_eq!(Wifi::video_fps::Enum::_60.value(), 1);
+        assert_eq!(Wifi::video_fps::Enum::_30.value(), 2);
+        assert_eq!(
+            VideoPreset::from_params("1080p", 30, 200).fps_enum.value(),
+            2
+        );
+        assert_eq!(
+            VideoPreset::from_params("1080p", 60, 200).fps_enum.value(),
+            1
+        );
+    }
+
+    #[test]
+    fn gop_cache_enforces_frame_and_512kib_caps() {
+        let mk_pkt = |seq: u64, kind: u8, size: usize| VideoPacket {
+            seq,
+            kind,
+            bytes: Bytes::from(vec![0u8; size]),
+            enqueued_at: Instant::now(),
+        };
+
+        // Exceeding 512 KiB drops the incomplete GOP cleanly
+        let mut cache = CodecCache::default();
+        cache.push_keyframe(mk_pkt(1, PKT_KEYFRAME, 200 * 1024));
+        assert!(cache.gop_complete);
+        assert_eq!(cache.gop_frames.len(), 1);
+        cache.push_delta(mk_pkt(2, PKT_DELTA, 312 * 1024));
+        assert!(cache.gop_complete);
+        assert_eq!(cache.gop_bytes, MAX_GOP_BYTES);
+        cache.push_delta(mk_pkt(3, PKT_DELTA, 1));
+        assert!(!cache.gop_complete);
+        assert!(cache.gop_frames.is_empty());
+        assert_eq!(cache.gop_bytes, 0);
+
+        // Exceeding 180 frames drops the GOP cleanly
+        cache.push_keyframe(mk_pkt(10, PKT_KEYFRAME, 64));
+        for i in 1..MAX_GOP_FRAMES {
+            cache.push_delta(mk_pkt(10 + i as u64, PKT_DELTA, 64));
+        }
+        assert!(cache.gop_complete);
+        assert_eq!(cache.gop_frames.len(), MAX_GOP_FRAMES);
+        cache.push_delta(mk_pkt(1000, PKT_DELTA, 64));
+        assert!(!cache.gop_complete);
+        assert!(cache.gop_frames.is_empty());
+
+        // Oversized keyframe alone (> 512 KiB) is not cached as a burst GOP
+        cache.push_keyframe(mk_pkt(2000, PKT_KEYFRAME, MAX_GOP_BYTES + 1));
+        assert!(!cache.gop_complete);
+        assert!(cache.gop_frames.is_empty());
+    }
+
+    #[tokio::test]
+    async fn request_keyframe_coalesces_and_defers_unless_idr_arrives() {
+        let preset = VideoPreset::from_params("1080p", 30, 200);
+
+        // Phase 1: burst inside cooldown coalesces into ONE deferred toggle when no IDR arrives.
+        let shared = SharedBridgeState::new(preset.clone(), None, "full".into(), false);
+        shared.video_ready.store(true, Ordering::Relaxed);
+        shared.active_clients.store(1, Ordering::Relaxed);
+        let (tx, mut rx) = mpsc::channel(16);
+        *shared.aa_cmd_tx.write().await = Some(tx);
+
+        shared.request_keyframe_with_cooldown(120).await;
+        assert_eq!(shared.video_stats.kf_requests.load(Ordering::Relaxed), 1);
+        assert_eq!(shared.video_stats.kf_toggles.load(Ordering::Relaxed), 1);
+        assert_eq!(shared.video_stats.kf_coalesced.load(Ordering::Relaxed), 0);
+
+        shared.request_keyframe_with_cooldown(120).await;
+        shared.request_keyframe_with_cooldown(120).await;
+        assert_eq!(shared.video_stats.kf_requests.load(Ordering::Relaxed), 3);
+        assert_eq!(shared.video_stats.kf_coalesced.load(Ordering::Relaxed), 2);
+        assert_eq!(shared.video_stats.kf_toggles.load(Ordering::Relaxed), 1);
+
+        tokio::time::sleep(Duration::from_millis(180)).await;
+        assert_eq!(shared.video_stats.kf_toggles.load(Ordering::Relaxed), 2);
+
+        let mut msg_count = 0;
+        while rx.try_recv().is_ok() {
+            msg_count += 1;
+        }
+        assert_eq!(msg_count, 4);
+
+        // Phase 2: if a fresh IDR arrives before cooldown expires, deferred toggle is skipped.
+        let shared2 = SharedBridgeState::new(preset, None, "full".into(), false);
+        shared2.video_ready.store(true, Ordering::Relaxed);
+        shared2.active_clients.store(1, Ordering::Relaxed);
+        let (tx2, mut rx2) = mpsc::channel(16);
+        *shared2.aa_cmd_tx.write().await = Some(tx2);
+
+        shared2.request_keyframe_with_cooldown(120).await;
+        assert_eq!(shared2.video_stats.kf_toggles.load(Ordering::Relaxed), 1);
+
+        shared2.request_keyframe_with_cooldown(120).await;
+        assert_eq!(shared2.video_stats.kf_coalesced.load(Ordering::Relaxed), 1);
+
+        let idr_info = crate::h264::H264Info {
+            is_idr: true,
+            has_vcl: true,
+            ..Default::default()
+        };
+        shared2.video_stats.record_rx(&idr_info, 1024, Some(1000));
+
+        tokio::time::sleep(Duration::from_millis(180)).await;
+        assert_eq!(shared2.video_stats.kf_toggles.load(Ordering::Relaxed), 1);
+
+        let mut msg_count2 = 0;
+        while rx2.try_recv().is_ok() {
+            msg_count2 += 1;
+        }
+        assert_eq!(msg_count2, 2);
     }
 }

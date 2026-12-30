@@ -271,11 +271,8 @@
       </select>
     </div>
     <div class="field">
-      <label>Audio Routing</label>
-      <select id="cfg-AUDIO_SINKS">
-        <option value="false" selected>Tesla Bluetooth (Recommended)</option>
-        <option value="true">AAP Audio Sink</option>
-      </select>
+      <label>Audio Routing<span class="hint">Audio routes via Tesla Bluetooth A2DP</span></label>
+      <span class="badge info">Tesla BT</span>
     </div>
     <div class="btn-row">
       <button class="btn primary" id="btn-save" onclick="saveConfig()">Save &amp; Apply</button>
@@ -300,7 +297,7 @@ const CTL = '/data/adb/modules/tesla_aa_ksu/bin/ctl.sh';
 const CFG = '/data/adb/tesla_aa_ksu/config.env';
 const CONFIG_KEYS = [
   'DOMAIN', 'VIRTUAL_IP', 'RESOLUTION', 'FPS', 'DPI',
-  'AUDIO_SINKS', 'LEFT_HAND', 'HIDE_CLOCK', 'SCREEN_MODE', 'NIGHT_MODE',
+  'LEFT_HAND', 'HIDE_CLOCK', 'SCREEN_MODE', 'NIGHT_MODE',
   'AUTO_BT_WATCH', 'TESLA_BT_MATCH', 'AUTO_HOTSPOT', 'DISCONNECT_DELAY', 'AUTO_START'
 ];
 let cbSeq = 0;
@@ -421,6 +418,7 @@ async function saveConfig() {
       '# Tesla Android Auto (KSU) Configuration',
       'HTTPS_PORT="8443"',
       'HTTP_PORT="8080"',
+      'AUDIO_SINKS="false"',
     ];
     for (const k of CONFIG_KEYS) {
       let v = (document.getElementById('cfg-' + k)?.value || '').replace(/["'`$\\\r\n]/g, '');

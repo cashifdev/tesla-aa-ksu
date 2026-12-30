@@ -1,5 +1,7 @@
 mod aa_bridge;
 mod h264;
+mod phone_health;
+mod video_stats;
 
 use std::{
     collections::BTreeMap,
@@ -7,15 +9,15 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
     Json, Router,
     extract::{
-        State,
+        Path as AxumPath, State,
         rejection::JsonRejection,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
@@ -23,7 +25,10 @@ use axum::{
     response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
-use axum_server::tls_rustls::RustlsConfig;
+use axum_server::{
+    accept::{Accept, DefaultAcceptor},
+    tls_rustls::{RustlsAcceptor, RustlsConfig},
+};
 use bytes::Bytes;
 use clap::Parser;
 use futures_util::{SinkExt, StreamExt};
@@ -32,8 +37,11 @@ use serde_json::json;
 use tokio::sync::{Mutex, broadcast};
 
 use crate::aa_bridge::{
-    PKT_DELTA, PKT_KEYFRAME, SharedBridgeState, VideoPreset, run_aa_connector, write_file_atomic,
+    KmActionError, KmIconError, KmState, PKT_DELTA, PKT_KEYFRAME, SharedBridgeState, VideoPreset,
+    run_aa_connector, write_file_atomic,
 };
+use crate::phone_health::PhoneHealthSnapshot;
+use crate::video_stats::{VideoStats, VideoStatsSnapshot, Window};
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 
@@ -41,6 +49,13 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
 const WS_HEARTBEAT: Duration = Duration::from_secs(5);
 /// Drop a browser that has not sent anything (incl. automatic pongs) for this long.
 const WS_DEAD_AFTER_MS: u64 = 25_000;
+/// Bounded WS write timeouts so a stalled Wi-Fi socket drops cleanly instead of choking forever.
+const WS_SEND_VIDEO_TIMEOUT: Duration = Duration::from_millis(5000);
+const WS_SEND_CTRL_TIMEOUT: Duration = Duration::from_millis(5000);
+/// If a live delta frame sat in the broadcast ring longer than this, switch to IDR recovery.
+const WS_STALE_DELTA_AGE: Duration = Duration::from_millis(1800);
+/// Periodic video pipeline telemetry interval (silent while idle/paused).
+const VIDEO_STATS_INTERVAL: Duration = Duration::from_secs(10);
 /// Android Auto keycodes the browser UI is allowed to inject (matches InputConfiguration).
 const ALLOWED_KEYCODES: [u32; 7] = [3, 4, 84, 85, 87, 88, 231];
 
@@ -151,6 +166,8 @@ struct StatusResponse {
     left_hand: bool,
     hide_clock: bool,
     audio_sinks: bool,
+    video: VideoStatsSnapshot,
+    phone: PhoneHealthSnapshot,
 }
 
 /// Body accepted by `POST /api/config`.
@@ -197,12 +214,24 @@ enum ClientJsonCmd {
     Key { code: u32 },
     #[serde(rename = "smart_home")]
     SmartHome,
+    #[serde(rename = "smart_back")]
+    SmartBack,
+    #[serde(rename = "aa_home")]
+    AaHome,
     #[serde(rename = "night")]
     Night { enabled: bool },
     #[serde(rename = "keyframe")]
     Keyframe,
     #[serde(rename = "viewport")]
     Viewport { w: u16, h: u16 },
+}
+
+#[derive(Deserialize)]
+struct KmActionPayload {
+    action: String,
+    task_id: Option<u32>,
+    component: Option<String>,
+    package: Option<String>,
 }
 
 fn now_ms() -> u64 {
@@ -256,6 +285,8 @@ async fn status_handler(State(app): State<AppState>) -> Json<StatusResponse> {
         left_hand: app.left_hand,
         hide_clock: app.hide_clock,
         audio_sinks: app.audio_sinks,
+        video: state.video_stats.snapshot(),
+        phone: state.phone_health.snapshot(),
     })
 }
 
@@ -450,6 +481,106 @@ async fn reset_aa_handler(State(app): State<AppState>) -> Response {
     (StatusCode::ACCEPTED, Json(json!({ "ok": true, "resetting": true }))).into_response()
 }
 
+fn km_action_error_response(err: KmActionError) -> Response {
+    match err {
+        KmActionError::BadRequest(m) => api_error(StatusCode::BAD_REQUEST, m),
+        KmActionError::Forbidden(m) => api_error(StatusCode::FORBIDDEN, m),
+        KmActionError::NotFound(m) => api_error(StatusCode::NOT_FOUND, m),
+        KmActionError::NotActive(m) => api_error(StatusCode::CONFLICT, m),
+        KmActionError::Busy(m) => api_error(StatusCode::TOO_MANY_REQUESTS, m),
+        KmActionError::Failed(m) => api_error(StatusCode::INTERNAL_SERVER_ERROR, m),
+    }
+}
+
+async fn km_apps_handler(State(app): State<AppState>) -> Json<KmState> {
+    Json(app.bridge.get_km_state().await)
+}
+
+async fn km_icon_handler(
+    State(app): State<AppState>,
+    AxumPath(pkg): AxumPath<String>,
+) -> Response {
+    match app.bridge.get_or_extract_km_icon(&pkg).await {
+        Ok(png_bytes) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, HeaderValue::from_static("image/png")),
+                (
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("public, max-age=86400"),
+                ),
+                (
+                    header::X_CONTENT_TYPE_OPTIONS,
+                    HeaderValue::from_static("nosniff"),
+                ),
+            ],
+            png_bytes,
+        )
+            .into_response(),
+        Err(KmIconError::BadRequest(m)) => api_error(StatusCode::BAD_REQUEST, m),
+        Err(KmIconError::NotFound(m)) => api_error(StatusCode::NOT_FOUND, m),
+        Err(KmIconError::Failed(m)) => api_error(StatusCode::INTERNAL_SERVER_ERROR, m),
+    }
+}
+
+async fn km_action_handler(
+    State(app): State<AppState>,
+    payload: Result<Json<KmActionPayload>, JsonRejection>,
+) -> Response {
+    let Json(req) = match payload {
+        Ok(p) => p,
+        Err(rej) => {
+            return api_error(
+                rej.status(),
+                format!("Invalid Koala Mirror action JSON: {}", rej.body_text()),
+            );
+        }
+    };
+
+    match req.action.as_str() {
+        "focus" => match app
+            .bridge
+            .km_focus(req.component.as_deref(), req.task_id)
+            .await
+        {
+            Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
+            Err(e) => km_action_error_response(e),
+        },
+        "minimize" => match app.bridge.km_minimize().await {
+            Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
+            Err(e) => km_action_error_response(e),
+        },
+        "close" => match app
+            .bridge
+            .km_close(
+                req.task_id,
+                req.package.as_deref(),
+                req.component.as_deref(),
+            )
+            .await
+        {
+            Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
+            Err(e) => km_action_error_response(e),
+        },
+        "home" => {
+            app.bridge.smart_home().await;
+            (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+        }
+        "back" => {
+            app.bridge.smart_back().await;
+            (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+        }
+        "aa_home" => {
+            app.bridge.send_keycode(3).await;
+            (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+        }
+        other => api_error(
+            StatusCode::BAD_REQUEST,
+            format!("Unsupported Koala Mirror action '{}'", other),
+        ),
+    }
+}
+
 async fn ws_handler(ws: WebSocketUpgrade, State(app): State<AppState>) -> Response {
     if app.bridge.exit_requested.load(Ordering::Relaxed) {
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "Bridge is restarting");
@@ -500,6 +631,26 @@ fn parse_touch(data: &[u8]) -> Option<(u8, u32, Vec<(u32, u32, u32)>)> {
     Some((action, action_idx, pts))
 }
 
+async fn ws_send_bounded(
+    ws_tx: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+    msg: Message,
+    timeout: Duration,
+    stats: &VideoStats,
+) -> bool {
+    match tokio::time::timeout(timeout, ws_tx.send(msg)).await {
+        Ok(Ok(())) => true,
+        Ok(Err(_)) => false,
+        Err(_) => {
+            stats.ws_send_timeouts.fetch_add(1, Ordering::Relaxed);
+            log::warn!(
+                "Tesla browser WS send timed out after {:?} -> dropping stalled connection",
+                timeout
+            );
+            false
+        }
+    }
+}
+
 async fn handle_ws(socket: WebSocket, app: AppState) {
     let state = app.bridge.clone();
     state.cancel_idle_pause();
@@ -515,11 +666,20 @@ async fn handle_ws(socket: WebSocket, app: AppState) {
     let mut cfg_rx = state.config_tx.subscribe();
 
     let cfg_json = state.config_json().await;
-    if ws_tx.send(Message::Text(cfg_json.into())).await.is_err()
-        || ws_tx
-            .send(Message::Text(state.status_json().into()))
-            .await
-            .is_err()
+    if !ws_send_bounded(
+        &mut ws_tx,
+        Message::Text(cfg_json.into()),
+        WS_SEND_CTRL_TIMEOUT,
+        &state.video_stats,
+    )
+    .await
+        || !ws_send_bounded(
+            &mut ws_tx,
+            Message::Text(state.status_json().into()),
+            WS_SEND_CTRL_TIMEOUT,
+            &state.video_stats,
+        )
+        .await
     {
         return;
     }
@@ -536,14 +696,31 @@ async fn handle_ws(socket: WebSocket, app: AppState) {
     };
 
     if let Some(pkt) = cfg_pkt {
-        if ws_tx.send(Message::Binary(pkt)).await.is_err() {
+        if !ws_send_bounded(
+            &mut ws_tx,
+            Message::Binary(pkt),
+            WS_SEND_VIDEO_TIMEOUT,
+            &state.video_stats,
+        )
+        .await
+        {
             return;
         }
     }
     let mut last_burst_seq: u64 = 0;
+    if !gop_snapshot.is_empty() {
+        state.video_stats.ws_gop_bursts.fetch_add(1, Ordering::Relaxed);
+    }
     for vp in gop_snapshot {
         last_burst_seq = vp.seq;
-        if ws_tx.send(Message::Binary(vp.bytes)).await.is_err() {
+        if !ws_send_bounded(
+            &mut ws_tx,
+            Message::Binary(vp.bytes),
+            WS_SEND_VIDEO_TIMEOUT,
+            &state.video_stats,
+        )
+        .await
+        {
             return;
         }
     }
@@ -572,20 +749,45 @@ async fn handle_ws(socket: WebSocket, app: AppState) {
                             if vp.seq <= last_burst_seq {
                                 continue;
                             }
-                            // After a broadcast lag or incomplete GOP, drop deltas until a clean IDR keyframe
+                            // After a broadcast lag, stale queue, or incomplete GOP, drop deltas until a clean IDR keyframe
                             if await_keyframe {
                                 if vp.kind == PKT_DELTA {
+                                    send_state.video_stats.ws_gate_skips.fetch_add(1, Ordering::Relaxed);
                                     continue;
                                 }
                                 if vp.kind == PKT_KEYFRAME {
                                     await_keyframe = false;
                                 }
+                            } else if vp.kind == PKT_DELTA && vp.enqueued_at.elapsed() > WS_STALE_DELTA_AGE {
+                                // Stale-queue recovery: never drop a lone delta; gate all deltas until fresh IDR.
+                                send_state.video_stats.ws_stale_recoveries.fetch_add(1, Ordering::Relaxed);
+                                send_state.video_stats.ws_gate_skips.fetch_add(1, Ordering::Relaxed);
+                                log::warn!(
+                                    "WS delta aged {}ms > {}ms -> gating until fresh IDR keyframe",
+                                    vp.enqueued_at.elapsed().as_millis(),
+                                    WS_STALE_DELTA_AGE.as_millis()
+                                );
+                                await_keyframe = true;
+                                let kf_state = send_state.clone();
+                                tokio::spawn(async move {
+                                    kf_state.request_keyframe().await;
+                                });
+                                continue;
                             }
-                            if ws_tx.send(Message::Binary(vp.bytes)).await.is_err() {
+                            if !ws_send_bounded(
+                                &mut ws_tx,
+                                Message::Binary(vp.bytes),
+                                WS_SEND_VIDEO_TIMEOUT,
+                                &send_state.video_stats,
+                            )
+                            .await
+                            {
                                 break;
                             }
                         }
                         Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                            send_state.video_stats.ws_lag_events.fetch_add(1, Ordering::Relaxed);
+                            send_state.video_stats.ws_lagged_frames.fetch_add(skipped, Ordering::Relaxed);
                             log::warn!("WS client lagged by {} frames -> awaiting fresh IDR keyframe (no corruption)", skipped);
                             await_keyframe = true;
                             let kf_state = send_state.clone();
@@ -599,14 +801,28 @@ async fn handle_ws(socket: WebSocket, app: AppState) {
                 res = cfg_rx.recv() => {
                     match res {
                         Ok(cfg_msg) => {
-                            if ws_tx.send(Message::Text(cfg_msg.into())).await.is_err() {
+                            if !ws_send_bounded(
+                                &mut ws_tx,
+                                Message::Text(cfg_msg.into()),
+                                WS_SEND_CTRL_TIMEOUT,
+                                &send_state.video_stats,
+                            )
+                            .await
+                            {
                                 break;
                             }
                         }
                         // Missed config updates: resend the current authoritative config
                         Err(broadcast::error::RecvError::Lagged(_)) => {
                             let cfg = send_state.config_json().await;
-                            if ws_tx.send(Message::Text(cfg.into())).await.is_err() {
+                            if !ws_send_bounded(
+                                &mut ws_tx,
+                                Message::Text(cfg.into()),
+                                WS_SEND_CTRL_TIMEOUT,
+                                &send_state.video_stats,
+                            )
+                            .await
+                            {
                                 break;
                             }
                         }
@@ -619,8 +835,20 @@ async fn handle_ws(socket: WebSocket, app: AppState) {
                         log::warn!("Tesla browser WS silent for {}ms -> dropping dead connection", idle);
                         break;
                     }
-                    if ws_tx.send(Message::Ping(Bytes::new())).await.is_err()
-                        || ws_tx.send(Message::Text(send_state.status_json().into())).await.is_err()
+                    if !ws_send_bounded(
+                        &mut ws_tx,
+                        Message::Ping(Bytes::new()),
+                        WS_SEND_CTRL_TIMEOUT,
+                        &send_state.video_stats,
+                    )
+                    .await
+                        || !ws_send_bounded(
+                            &mut ws_tx,
+                            Message::Text(send_state.status_json().into()),
+                            WS_SEND_CTRL_TIMEOUT,
+                            &send_state.video_stats,
+                        )
+                        .await
                     {
                         break;
                     }
@@ -658,6 +886,14 @@ async fn handle_ws(socket: WebSocket, app: AppState) {
                             let st = recv_state.clone();
                             tokio::spawn(async move { st.smart_home().await });
                         }
+                        ClientJsonCmd::SmartBack => {
+                            // Spawned so `dumpsys`/`input` can never block touch input.
+                            let st = recv_state.clone();
+                            tokio::spawn(async move { st.smart_back().await });
+                        }
+                        ClientJsonCmd::AaHome => {
+                            recv_state.send_keycode(3).await;
+                        }
                         ClientJsonCmd::Night { enabled } => {
                             recv_state.set_night_mode(enabled).await;
                             let _ = recv_state.config_tx.send(recv_state.config_json().await);
@@ -687,6 +923,82 @@ async fn handle_ws(socket: WebSocket, app: AppState) {
     tokio::select! {
         _ = &mut send_task => recv_task.abort(),
         _ = &mut recv_task => send_task.abort(),
+    }
+}
+
+/// Tune accepted client TCP sockets for real-time H.264 streaming over car Wi-Fi:
+/// disable Nagle (`TCP_NODELAY`) and bound kernel send buffering (`TCP_NOTSENT_LOWAT`, `SO_SNDBUF`).
+fn tune_tcp_low_latency(stream: &tokio::net::TcpStream) {
+    if let Err(e) = stream.set_nodelay(true) {
+        log::debug!("Failed to set TCP_NODELAY: {}", e);
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        use std::os::fd::AsRawFd;
+        static WARNED_LOWAT: AtomicBool = AtomicBool::new(false);
+        static WARNED_SNDBUF: AtomicBool = AtomicBool::new(false);
+        let fd = stream.as_raw_fd();
+
+        let lowat: libc::c_int = 64 * 1024;
+        let rc_lowat = unsafe {
+            libc::setsockopt(
+                fd,
+                libc::IPPROTO_TCP,
+                libc::TCP_NOTSENT_LOWAT,
+                (&lowat as *const libc::c_int).cast::<libc::c_void>(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        if rc_lowat != 0 && !WARNED_LOWAT.swap(true, Ordering::Relaxed) {
+            log::debug!(
+                "setsockopt(TCP_NOTSENT_LOWAT={}) failed: {}",
+                lowat,
+                std::io::Error::last_os_error()
+            );
+        }
+
+        let sndbuf: libc::c_int = 256 * 1024;
+        let rc_sndbuf = unsafe {
+            libc::setsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                libc::SO_SNDBUF,
+                (&sndbuf as *const libc::c_int).cast::<libc::c_void>(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        if rc_sndbuf != 0 && !WARNED_SNDBUF.swap(true, Ordering::Relaxed) {
+            log::debug!(
+                "setsockopt(SO_SNDBUF={}) failed: {}",
+                sndbuf,
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+}
+
+/// Custom `axum_server` TCP acceptor that applies low-latency socket options before TLS.
+#[derive(Clone, Copy, Debug, Default)]
+struct LowLatencyAcceptor {
+    inner: DefaultAcceptor,
+}
+
+impl LowLatencyAcceptor {
+    fn new() -> Self {
+        Self {
+            inner: DefaultAcceptor::new(),
+        }
+    }
+}
+
+impl<S> Accept<tokio::net::TcpStream, S> for LowLatencyAcceptor {
+    type Stream = tokio::net::TcpStream;
+    type Service = S;
+    type Future = std::future::Ready<std::io::Result<(Self::Stream, Self::Service)>>;
+
+    fn accept(&self, stream: tokio::net::TcpStream, service: S) -> Self::Future {
+        tune_tcp_low_latency(&stream);
+        self.inner.accept(stream, service)
     }
 }
 
@@ -726,8 +1038,11 @@ async fn load_or_generate_tls(args: &Args) -> RustlsConfig {
 
 async fn no_store(mut res: Response) -> Response {
     let h = res.headers_mut();
-    // Tesla's browser caches aggressively; always serve the UI/API fresh after module updates.
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    // Tesla's browser caches aggressively; always serve the UI/API fresh after module updates,
+    // while preserving explicit Cache-Control headers on cacheable routes like /api/km/icon/{pkg}.
+    if !h.contains_key(header::CACHE_CONTROL) {
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     res
 }
@@ -766,6 +1081,33 @@ async fn main() {
         run_aa_connector(aa_addr, audio_sinks, left_hand, hide_clock, aa_shared).await;
     });
 
+    // Periodic 10s video telemetry roll-up (updates rolling rx_fps/rx_kbps; logs only when active).
+    let stats_shared = shared.clone();
+    let mut stats_exit = shared.exit_tx.subscribe();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval_at(
+            tokio::time::Instant::now() + VIDEO_STATS_INTERVAL,
+            VIDEO_STATS_INTERVAL,
+        );
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut prev = Window::default();
+        let mut last_tick = Instant::now();
+        loop {
+            tokio::select! {
+                _ = tick.tick() => {
+                    let now = Instant::now();
+                    let secs = now.duration_since(last_tick).as_secs_f64();
+                    last_tick = now;
+                    let clients = stats_shared.active_clients.load(Ordering::Relaxed);
+                    if let Some(line) = stats_shared.video_stats.roll_window(&mut prev, secs, clients) {
+                        log::info!("{}", line);
+                    }
+                }
+                _ = stats_exit.wait_for(|c| c.is_some()) => break,
+            }
+        }
+    });
+
     let app_state = AppState {
         bridge: shared.clone(),
         config_file: args.config_file.clone(),
@@ -783,6 +1125,9 @@ async fn main() {
         .route("/api/status", get(status_handler))
         .route("/api/config", get(get_config_handler).post(post_config_handler))
         .route("/api/reset-aa", post(reset_aa_handler))
+        .route("/api/km/apps", get(km_apps_handler))
+        .route("/api/km/action", post(km_action_handler))
+        .route("/api/km/icon/{pkg}", get(km_icon_handler))
         .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }))
         .layer(axum::middleware::map_response(no_store))
         .with_state(app_state);
@@ -826,8 +1171,10 @@ async fn main() {
         }
     });
 
-    log::info!("HTTPS/WSS server listening on https://{}", https_addr);
-    let res = axum_server::bind_rustls(https_addr, tls_config)
+    log::info!("HTTPS/WSS server listening on https://{} (TCP_NODELAY + bounded send queue)", https_addr);
+    let tls_acceptor = RustlsAcceptor::new(tls_config).acceptor(LowLatencyAcceptor::new());
+    let res = axum_server::bind(https_addr)
+        .acceptor(tls_acceptor)
         .handle(handle)
         .serve(app.into_make_service())
         .await;
@@ -917,5 +1264,81 @@ mod tests {
         assert_eq!(args.screen_mode, "16_9");
         assert!(args.night_mode);
         assert!(args.audio_sinks);
+    }
+
+    #[test]
+    fn ws_and_km_action_payloads_deserialize() {
+        assert!(matches!(
+            serde_json::from_str::<ClientJsonCmd>(r#"{"type":"smart_home"}"#).unwrap(),
+            ClientJsonCmd::SmartHome
+        ));
+        assert!(matches!(
+            serde_json::from_str::<ClientJsonCmd>(r#"{"type":"smart_back"}"#).unwrap(),
+            ClientJsonCmd::SmartBack
+        ));
+        assert!(matches!(
+            serde_json::from_str::<ClientJsonCmd>(r#"{"type":"aa_home"}"#).unwrap(),
+            ClientJsonCmd::AaHome
+        ));
+        let p: KmActionPayload = serde_json::from_str(
+            r#"{"action":"close","task_id":47554,"package":"com.google.android.youtube"}"#,
+        )
+        .unwrap();
+        assert_eq!(p.action, "close");
+        assert_eq!(p.task_id, Some(47554));
+        assert_eq!(p.package.as_deref(), Some("com.google.android.youtube"));
+        assert!(p.component.is_none());
+    }
+
+    #[tokio::test]
+    async fn no_store_preserves_explicit_cache_control() {
+        let default_res = no_store((StatusCode::OK, "ok").into_response()).await;
+        assert_eq!(
+            default_res.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
+        );
+        assert_eq!(
+            default_res.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(),
+            "nosniff"
+        );
+
+        let icon_res = no_store(
+            (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, HeaderValue::from_static("image/png")),
+                    (
+                        header::CACHE_CONTROL,
+                        HeaderValue::from_static("public, max-age=86400"),
+                    ),
+                ],
+                vec![0u8; 4],
+            )
+                .into_response(),
+        )
+        .await;
+        assert_eq!(
+            icon_res.headers().get(header::CACHE_CONTROL).unwrap(),
+            "public, max-age=86400"
+        );
+        assert_eq!(
+            icon_res.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(),
+            "nosniff"
+        );
+    }
+
+    #[tokio::test]
+    async fn low_latency_tcp_tuning_enables_nodelay() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client_fut = tokio::net::TcpStream::connect(addr);
+        let (accept_res, client_res) = tokio::join!(listener.accept(), client_fut);
+        let (server_stream, _) = accept_res.unwrap();
+        let _client_stream = client_res.unwrap();
+
+        let acceptor = LowLatencyAcceptor::new();
+        let (tuned, svc) = acceptor.accept(server_stream, "svc").await.unwrap();
+        assert_eq!(svc, "svc");
+        assert!(tuned.nodelay().unwrap());
     }
 }
