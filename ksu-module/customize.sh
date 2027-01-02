@@ -1,12 +1,12 @@
 #!/system/bin/sh
-ui_print "- Installing Tesla Android Auto (KSU)"
+ui_print "- Installing Direct Apps in Car (KernelSU)"
 
 DATA_DIR="/data/adb/tesla_aa_ksu"
 mkdir -p "$DATA_DIR/certs" "$DATA_DIR/logs" "$DATA_DIR/icons"
 
 if [ ! -f "$DATA_DIR/config.env" ]; then
   cat > "$DATA_DIR/config.env" << 'EOF'
-# Tesla Android Auto (KSU) Configuration
+# Direct Apps in Car Configuration
 DOMAIN="aa.example.com"
 VIRTUAL_IP="3.3.3.3"
 HTTPS_PORT="8443"

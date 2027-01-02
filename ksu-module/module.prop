@@ -1,6 +1,6 @@
 id=tesla_aa_ksu
-name=Tesla Android Auto (KSU)
-version=v0.1.0
-versionCode=1
-author=TeslaAA-KSU
-description=Native root Android Auto to Tesla AMD Ryzen HTTPS/WebCodecs bridge (zero VPN, iptables routing, WebUI)
+name=Direct Apps in Car
+version=v0.3.0
+versionCode=3
+author=cashifdev
+description=Root KernelSU module to run Android apps & play videos in car browsers (low RAM, zero VPN, H.264 WebCodecs, Direct Apps Mode + optional AA, Android 16 & 17)

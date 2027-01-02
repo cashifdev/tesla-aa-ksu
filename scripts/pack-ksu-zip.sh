@@ -1,10 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/bash
 set -euo pipefail
 
-ROOT="$HOME/tesla-aa-ksu"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$ROOT/target/release/tesla-aa-daemon"
 MOD="$ROOT/ksu-module"
-OUT_ZIP="$ROOT/tesla_aa_ksu-v0.1.0.zip"
+OUT_ZIP="$ROOT/direct_apps_in_car-v0.3.0.zip"
 
 if [ ! -x "$BIN" ]; then
   echo "ERROR: $BIN not found. Run 'cargo build --release' first." >&2
