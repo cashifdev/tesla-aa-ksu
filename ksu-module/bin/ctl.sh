@@ -153,22 +153,34 @@ kill_by_cmdline() {
   done
 }
 
+pid_matches() {
+  _P="$1"
+  _PAT="$2"
+  case "$_P" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$_P" 2>/dev/null || return 1
+  [ -r "/proc/$_P/cmdline" ] || return 1
+  case "$(tr '\0' ' ' < "/proc/$_P/cmdline" 2>/dev/null)" in
+    *"$_PAT"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 is_running() {
   [ -f "$PID_FILE" ] || return 1
   PID="$(cat "$PID_FILE" 2>/dev/null)"
-  [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null
+  pid_matches "$PID" "tesla-aa-daemon"
 }
 
 sup_running() {
   [ -f "$SUP_PID_FILE" ] || return 1
   SPID="$(cat "$SUP_PID_FILE" 2>/dev/null)"
-  [ -n "$SPID" ] && kill -0 "$SPID" 2>/dev/null
+  pid_matches "$SPID" "_supervise"
 }
 
 watch_running() {
   [ -f "$WATCH_PID_FILE" ] || return 1
   WPID="$(cat "$WATCH_PID_FILE" 2>/dev/null)"
-  [ -n "$WPID" ] && kill -0 "$WPID" 2>/dev/null
+  pid_matches "$WPID" "_bt_watch"
 }
 
 # Check if native Wi-Fi Hotspot (Tethering) is currently ON
@@ -216,7 +228,7 @@ is_tesla_bt_connected() {
     in_bonded && /^  [A-Za-z]/ { in_bonded = 0 }
     in_bonded {
       if (index(tolower($0), pat_l) > 0) {
-        if (match($0, /([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/)) {
+        if (match($0, /([0-9A-Fa-fXx]{2}:){4}[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}/)) {
           mac = substr($0, RSTART, RLENGTH)
           tail = tolower(substr(mac, 13, 5))
           tails[++n_tails] = tail

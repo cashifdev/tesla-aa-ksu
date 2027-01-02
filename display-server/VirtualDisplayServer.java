@@ -1,3 +1,4 @@
+import android.content.AttributionSource;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -11,10 +12,14 @@ import android.hardware.display.VirtualDisplayConfig;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
+import android.os.Binder;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.Parcel;
 import android.os.PowerManager;
+import android.os.RemoteException;
 import android.os.SystemClock;
 import android.view.Display;
 import android.view.InputDevice;
@@ -37,11 +42,13 @@ import java.io.EOFException;
 import java.io.InputStreamReader;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -145,6 +152,11 @@ public class VirtualDisplayServer {
     private final Object codecLock = new Object();
 
     private VirtualDisplay virtualDisplay;
+    private Object virtualDevice;
+    private Object virtualDisplayCallback;
+    private Object iDisplayManager;
+    private int vdmAssociationId = -1;
+    private boolean useVdm = false;
     private volatile int displayId = -1;
     private volatile int displayGroupId = -1;
     private PowerManager.WakeLock displayWakeLock;
@@ -292,6 +304,16 @@ public class VirtualDisplayServer {
         Method getService = smCls.getMethod("getService", String.class);
 
         try {
+            IBinder dmBinder = (IBinder) getService.invoke(null, "display");
+            if (dmBinder != null) {
+                Class<?> idmStub = Class.forName("android.hardware.display.IDisplayManager$Stub");
+                iDisplayManager = idmStub.getMethod("asInterface", IBinder.class).invoke(null, dmBinder);
+            }
+        } catch (Throwable t) {
+            log("IDisplayManager unavailable: " + t);
+        }
+
+        try {
             IBinder wmBinder = (IBinder) getService.invoke(null, "window");
             if (wmBinder != null) {
                 Class<?> wmStub = Class.forName("android.view.IWindowManager$Stub");
@@ -405,7 +427,121 @@ public class VirtualDisplayServer {
         }
     }
 
+    private void maybePrepareVdmBeforeServices() {
+        // Android 17 (SDK 37+) enables separate_timeouts by default, causing DisplayGroupAllocator
+        // in LogicalDisplayMapper to return "" (group 0) for standalone virtual displays even when
+        // VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP is set. Creating the display through
+        // VirtualDeviceManager (without VD_FLAG_OWN_DISPLAY_GROUP) assigns a true independent
+        // DisplayGroup (>= 1) so the Tesla display stays ON & unlocked when the phone screen turns off.
+        if (Build.VERSION.SDK_INT < 37) {
+            return;
+        }
+        int myUid = android.os.Process.myUid();
+        if (myUid != 0 && myUid != 2000) {
+            log("VDM mode skipped: unexpected uid=" + myUid);
+            return;
+        }
+        try {
+            int assocId = findShellAppStreamingAssociationId();
+            if (assocId <= 0 && myUid == 0) {
+                String createErr = runShellCmd(new String[]{
+                    "cmd", "companiondevice", "associate",
+                    "0", "com.android.shell", "02:00:00:00:00:AA",
+                    "android.app.role.COMPANION_DEVICE_APP_STREAMING"
+                }, 4000);
+                if (createErr != null) {
+                    log("CDM associate failed (" + createErr + ")");
+                }
+                assocId = findShellAppStreamingAssociationId();
+            }
+            if (assocId <= 0) {
+                log("No com.android.shell APP_STREAMING CDM association found -> falling back to DisplayManager");
+                return;
+            }
+            if (myUid == 0) {
+                android.system.Os.setgid(2000);
+                android.system.Os.setuid(2000);
+            }
+            vdmAssociationId = assocId;
+            useVdm = true;
+            log("Prepared VirtualDeviceManager mode (uid=" + android.os.Process.myUid() + ", assocId=" + assocId + ")");
+        } catch (Throwable t) {
+            log("VDM preparation failed (" + t + ") -> falling back to DisplayManager");
+            useVdm = false;
+        }
+    }
+
+    private static int findShellAppStreamingAssociationId() {
+        java.lang.Process p = null;
+        try {
+            p = new ProcessBuilder("cmd", "companiondevice", "list", "0").start();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (line.contains("mPackageName='com.android.shell'")
+                        && line.contains("mDeviceProfile='android.app.role.COMPANION_DEVICE_APP_STREAMING'")
+                        && line.contains("mRevoked=false")) {
+                        int idx = line.indexOf("mId=");
+                        if (idx >= 0) {
+                            int start = idx + 4;
+                            int end = start;
+                            while (end < line.length() && Character.isDigit(line.charAt(end))) end++;
+                            if (end > start) {
+                                return Integer.parseInt(line.substring(start, end));
+                            }
+                        }
+                    }
+                }
+            }
+            p.waitFor(2500, TimeUnit.MILLISECONDS);
+        } catch (Throwable t) {
+            log("findShellAppStreamingAssociationId error: " + t);
+        } finally {
+            if (p != null) {
+                try { p.destroy(); } catch (Throwable ignored) {}
+            }
+        }
+        return -1;
+    }
+
+    private static Object makeBinderStubProxy(final String ifaceName) throws Exception {
+        Class<?> iface = Class.forName(ifaceName);
+        final Binder binder = new Binder() {
+            @Override
+            protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+                if (code == INTERFACE_TRANSACTION) {
+                    reply.writeString(ifaceName);
+                    return true;
+                }
+                return true;
+            }
+        };
+        return Proxy.newProxyInstance(
+            iface.getClassLoader(),
+            new Class<?>[]{iface},
+            (proxy, method, args) -> {
+                String n = method.getName();
+                if ("asBinder".equals(n)) return binder;
+                if ("toString".equals(n)) return "StubProxy(" + ifaceName + ")";
+                if ("hashCode".equals(n)) return System.identityHashCode(proxy);
+                if ("equals".equals(n)) return proxy == args[0];
+                return null;
+            }
+        );
+    }
+
     private void initVirtualDisplay() throws Exception {
+        if (useVdm) {
+            try {
+                initVirtualDisplayViaVdm();
+                return;
+            } catch (Throwable t) {
+                log("VDM createVirtualDisplay failed (" + t + "), falling back to DisplayManager");
+                closeVirtualDeviceQuietly();
+                useVdm = false;
+            }
+        }
+
         int baseFlags = VD_FLAG_PUBLIC
             | VD_FLAG_OWN_CONTENT_ONLY
             | VD_FLAG_SUPPORTS_TOUCH
@@ -442,6 +578,132 @@ public class VirtualDisplayServer {
 
         configureWindowManagerForDisplay(displayId);
         keepVirtualDisplayAwake();
+    }
+
+    private void initVirtualDisplayViaVdm() throws Exception {
+        Class<?> smCls = Class.forName("android.os.ServiceManager");
+        IBinder vdmBinder = (IBinder) smCls.getMethod("getService", String.class).invoke(null, "virtualdevice");
+        if (vdmBinder == null) {
+            throw new IllegalStateException("virtualdevice service binder is null");
+        }
+        Object vdm = Class.forName("android.companion.virtual.IVirtualDeviceManager$Stub")
+            .getMethod("asInterface", IBinder.class).invoke(null, vdmBinder);
+
+        Class<?> vpBuilderCls = Class.forName("android.companion.virtual.VirtualDeviceParams$Builder");
+        Object vpb = vpBuilderCls.getDeclaredConstructor().newInstance();
+        vpBuilderCls.getMethod("setName", String.class).invoke(vpb, "TeslaAppsVD");
+        vpBuilderCls.getMethod("setLockState", int.class).invoke(vpb, 1); // LOCK_STATE_ALWAYS_UNLOCKED
+        tryInvoke(vpb, "setScreenOffTimeout", new Class[]{Duration.class}, new Object[]{Duration.ofDays(365)});
+        Object params = vpBuilderCls.getMethod("build").invoke(vpb);
+
+        AttributionSource attr = new AttributionSource.Builder(android.os.Process.myUid())
+            .setPackageName("com.android.shell").build();
+        Method createVd = null;
+        for (Method m : vdm.getClass().getMethods()) {
+            if ("createVirtualDevice".equals(m.getName()) && m.getParameterCount() == 6) {
+                createVd = m;
+                break;
+            }
+        }
+        if (createVd == null) {
+            throw new NoSuchMethodException("IVirtualDeviceManager.createVirtualDevice");
+        }
+        Object actListener = makeBinderStubProxy("android.companion.virtual.IVirtualDeviceActivityListener");
+        Object sfxListener = makeBinderStubProxy("android.companion.virtual.IVirtualDeviceSoundEffectListener");
+        Object vd = createVd.invoke(vdm, new Binder(), attr, vdmAssociationId, params, actListener, sfxListener);
+        if (vd == null) {
+            throw new IllegalStateException("createVirtualDevice returned null");
+        }
+        virtualDevice = vd;
+        tryInvoke(vd, "setShowPointerIcon", new Class[]{boolean.class}, new Object[]{Boolean.FALSE});
+
+        // Omit VD_FLAG_OWN_DISPLAY_GROUP (0x800) intentionally on Android 17 so LogicalDisplayMapper
+        // takes the isDeviceDisplayGroup branch and allocates a brand-new independent DisplayGroup (>= 1).
+        int baseFlags = VD_FLAG_PUBLIC
+            | VD_FLAG_OWN_CONTENT_ONLY
+            | VD_FLAG_SUPPORTS_TOUCH
+            | VD_FLAG_DESTROY_CONTENT_ON_REMOVAL
+            | VD_FLAG_TRUSTED
+            | VD_FLAG_ALWAYS_UNLOCKED
+            | VD_FLAG_OWN_FOCUS
+            | VD_FLAG_STEAL_TOP_FOCUS_DISABLED;
+
+        Object cb = makeBinderStubProxy("android.hardware.display.IVirtualDisplayCallback");
+        virtualDisplayCallback = cb;
+        Method createDisp = null;
+        for (Method m : vd.getClass().getMethods()) {
+            if ("createVirtualDisplay".equals(m.getName())) {
+                createDisp = m;
+                break;
+            }
+        }
+        if (createDisp == null) {
+            throw new NoSuchMethodException("IVirtualDevice.createVirtualDisplay");
+        }
+
+        int createdId = -1;
+        try {
+            VirtualDisplayConfig cfgSec = buildVirtualDisplayConfig(baseFlags | VD_FLAG_SECURE);
+            createdId = (Integer) createDisp.invoke(vd, cfgSec, cb);
+        } catch (Throwable t) {
+            Throwable cause = t.getCause() != null ? t.getCause() : t;
+            log("VDM createVirtualDisplay with SECURE skipped (" + cause.getClass().getSimpleName() + "), retrying without SECURE");
+        }
+        if (createdId <= 0) {
+            VirtualDisplayConfig cfg = buildVirtualDisplayConfig(baseFlags);
+            createdId = (Integer) createDisp.invoke(vd, cfg, cb);
+        }
+        if (createdId <= 0) {
+            throw new IllegalStateException("IVirtualDevice.createVirtualDisplay returned " + createdId);
+        }
+        displayId = createdId;
+        tryInvoke(vd, "setDisplayImePolicy", new Class[]{int.class, int.class}, new Object[]{displayId, 0});
+        displayGroupId = readDisplayGroupIdById(displayId);
+        log("VirtualDisplay created via VDM: id=" + displayId + " group=" + displayGroupId
+            + " size=" + width + "x" + height + " baseDpi=" + displayBaseDpi() + " taskDpi=" + dpi);
+
+        configureWindowManagerForDisplay(displayId);
+        keepVirtualDisplayAwake();
+    }
+
+    private VirtualDisplayConfig buildVirtualDisplayConfig(int flags) {
+        VirtualDisplayConfig.Builder b = new VirtualDisplayConfig.Builder(DISPLAY_NAME, width, height, displayBaseDpi());
+        b.setFlags(flags);
+        b.setSurface(persistentSurface);
+        try {
+            b.setRequestedRefreshRate((float) fps);
+        } catch (Throwable t) {
+            log("setRequestedRefreshRate skipped: " + t);
+        }
+        tryInvoke(b, "setIgnoreActivitySizeRestrictions", new Class[]{boolean.class}, new Object[]{Boolean.TRUE});
+        tryInvoke(b, "setHomeSupported", new Class[]{boolean.class}, new Object[]{Boolean.FALSE});
+        return b.build();
+    }
+
+    private int readDisplayGroupIdById(int id) {
+        try {
+            Class<?> dmgCls = Class.forName("android.hardware.display.DisplayManagerGlobal");
+            Object dmg = dmgCls.getMethod("getInstance").invoke(null);
+            Object di = dmgCls.getMethod("getDisplayInfo", int.class).invoke(dmg, id);
+            if (di != null) {
+                return di.getClass().getField("displayGroupId").getInt(di);
+            }
+        } catch (Throwable t) {
+            log("readDisplayGroupIdById error: " + t);
+        }
+        Display d = displayManager != null ? displayManager.getDisplay(id) : null;
+        return d != null ? readDisplayGroupId(d) : -1;
+    }
+
+    private void closeVirtualDeviceQuietly() {
+        Object vd = virtualDevice;
+        virtualDevice = null;
+        virtualDisplayCallback = null;
+        if (vd != null) {
+            try {
+                vd.getClass().getMethod("close").invoke(vd);
+            } catch (Throwable ignored) {}
+        }
     }
 
     private VirtualDisplay createVirtualDisplayWithFlags(int flags) throws Exception {
@@ -511,6 +773,14 @@ public class VirtualDisplayServer {
 
     @SuppressWarnings("deprecation")
     private void keepVirtualDisplayAwake() {
+        if (virtualDevice != null) {
+            try {
+                virtualDevice.getClass().getMethod("wakeUp").invoke(virtualDevice);
+                log("Woke VirtualDevice display (displayId=" + displayId + ", group=" + displayGroupId + ")");
+            } catch (Throwable t) {
+                log("VirtualDevice.wakeUp skipped: " + t);
+            }
+        }
         if (powerManager == null) return;
         // Wake ONLY our independent display group (never Display 0!)
         if (displayGroupId > 0) {
@@ -616,6 +886,15 @@ public class VirtualDisplayServer {
             startEncoderLocked();
             if (virtualDisplay != null) {
                 virtualDisplay.resize(width, height, displayBaseDpi());
+            } else if (iDisplayManager != null && virtualDisplayCallback != null) {
+                try {
+                    Class<?> cbCls = Class.forName("android.hardware.display.IVirtualDisplayCallback");
+                    iDisplayManager.getClass()
+                        .getMethod("resizeVirtualDisplay", cbCls, int.class, int.class, int.class)
+                        .invoke(iDisplayManager, virtualDisplayCallback, width, height, displayBaseDpi());
+                } catch (Throwable t) {
+                    log("IDisplayManager.resizeVirtualDisplay failed: " + t);
+                }
             }
             if (backdropLayer != null) {
                 try {
@@ -878,6 +1157,7 @@ public class VirtualDisplayServer {
     }
 
     private int runSelfTest() throws Exception {
+        maybePrepareVdmBeforeServices();
         initAndroidServices();
         Display disp0 = displayManager.getDisplay(Display.DEFAULT_DISPLAY);
         int state0Before = disp0 != null ? disp0.getState() : -1;
@@ -891,8 +1171,13 @@ public class VirtualDisplayServer {
         JSONArray installed = queryInstalledApps(true);
         JSONArray tasks = queryDisplayTasks();
         int state0After = disp0 != null ? disp0.getState() : -1;
-        int vdState = virtualDisplay != null && virtualDisplay.getDisplay() != null
-            ? virtualDisplay.getDisplay().getState() : -1;
+        int vdState = -1;
+        if (virtualDisplay != null && virtualDisplay.getDisplay() != null) {
+            vdState = virtualDisplay.getDisplay().getState();
+        } else if (displayId > 0 && displayManager != null) {
+            Display d = displayManager.getDisplay(displayId);
+            if (d != null) vdState = d.getState();
+        }
 
         running.set(false);
         String pipApi = (resizeTaskMethod != null ? "resize" : "none")
@@ -922,6 +1207,7 @@ public class VirtualDisplayServer {
     }
 
     private void runServer() throws Exception {
+        maybePrepareVdmBeforeServices();
         initAndroidServices();
         initSurfaceAndEncoder();
         initVirtualDisplay();
@@ -1345,6 +1631,11 @@ public class VirtualDisplayServer {
             clearFloatingForPackage(comp.substring(0, slash));
         }
         // Wake our virtual display group before starting activity so Android never defers launch
+        if (virtualDevice != null) {
+            try {
+                virtualDevice.getClass().getMethod("wakeUp").invoke(virtualDevice);
+            } catch (Throwable ignored) {}
+        }
         if (displayGroupId > 0 && powerManager != null) {
             try {
                 Method wakeUp = PowerManager.class.getMethod(
@@ -2354,6 +2645,19 @@ public class VirtualDisplayServer {
         if (virtualDisplay != null) {
             try { virtualDisplay.release(); } catch (Throwable ignored) {}
             virtualDisplay = null;
+            SystemClock.sleep(80);
+        }
+        if (iDisplayManager != null && virtualDisplayCallback != null) {
+            try {
+                Class<?> cbCls = Class.forName("android.hardware.display.IVirtualDisplayCallback");
+                iDisplayManager.getClass()
+                    .getMethod("releaseVirtualDisplay", cbCls)
+                    .invoke(iDisplayManager, virtualDisplayCallback);
+            } catch (Throwable ignored) {}
+        }
+        if (virtualDevice != null) {
+            closeVirtualDeviceQuietly();
+            SystemClock.sleep(100);
         }
         synchronized (codecLock) {
             stopEncoderLocked();
