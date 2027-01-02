@@ -1,4 +1,5 @@
 mod aa_bridge;
+mod direct_bridge;
 mod h264;
 mod phone_health;
 mod video_stats;
@@ -17,7 +18,7 @@ use std::{
 use axum::{
     Json, Router,
     extract::{
-        Path as AxumPath, State,
+        Path as AxumPath, Query, State,
         rejection::JsonRejection,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
@@ -39,6 +40,9 @@ use tokio::sync::{Mutex, broadcast};
 use crate::aa_bridge::{
     KmActionError, KmIconError, KmState, PKT_DELTA, PKT_KEYFRAME, SharedBridgeState, VideoPreset,
     run_aa_connector, write_file_atomic,
+};
+use crate::direct_bridge::{
+    DEFAULT_DIRECT_PORT, DEFAULT_DISPLAY_SERVER_DEX, DirectConfig, run_direct_connector,
 };
 use crate::phone_health::PhoneHealthSnapshot;
 use crate::video_stats::{VideoStats, VideoStatsSnapshot, Window};
@@ -125,6 +129,22 @@ struct Args {
     /// Persisted Android Auto night/dark mode state
     #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
     night_mode: bool,
+
+    /// Operating mode: "aa" (Android Auto) or "apps" (Direct Root Apps Mode)
+    #[arg(long, default_value = "aa")]
+    mode: String,
+
+    /// Target H.264 bitrate in kbps for Direct Apps Mode (1000..=10000)
+    #[arg(long, default_value_t = 2500)]
+    apps_bitrate: u32,
+
+    /// Path to compiled VirtualDisplayServer.dex helper (used in Direct Apps Mode)
+    #[arg(long, default_value = DEFAULT_DISPLAY_SERVER_DEX)]
+    display_server_dex: PathBuf,
+
+    /// Local TCP port for VirtualDisplayServer in Direct Apps Mode
+    #[arg(long, default_value_t = DEFAULT_DIRECT_PORT)]
+    direct_port: u16,
 }
 
 #[derive(Clone)]
@@ -133,6 +153,8 @@ struct AppState {
     config_file: PathBuf,
     /// Serializes read-modify-write cycles of config.env (POST /api/config vs night toggles).
     config_lock: Arc<Mutex<()>>,
+    mode: String,
+    apps_bitrate_kbps: u32,
     resolution_name: String,
     audio_sinks: bool,
     left_hand: bool,
@@ -144,6 +166,9 @@ struct AppState {
 struct StatusResponse {
     version: &'static str,
     uptime_s: u64,
+    mode: String,
+    apps_bitrate_kbps: u32,
+    launcher_visible: bool,
     aa_connected: bool,
     video_ready: bool,
     video_paused: bool,
@@ -173,6 +198,10 @@ struct StatusResponse {
 /// Body accepted by `POST /api/config`.
 #[derive(Deserialize)]
 struct UiConfigPayload {
+    #[serde(default = "default_mode")]
+    mode: String,
+    #[serde(default = "default_apps_bitrate")]
+    apps_bitrate_kbps: u32,
     resolution: String,
     fps: u16,
     dpi: u16,
@@ -188,6 +217,8 @@ struct UiConfigPayload {
 /// Response of `GET /api/config` (persisted values + whether a restart is pending).
 #[derive(Serialize, PartialEq)]
 struct UiConfigView {
+    mode: String,
+    apps_bitrate_kbps: u32,
     resolution: String,
     fps: u16,
     dpi: u16,
@@ -205,6 +236,12 @@ fn default_true() -> bool {
 }
 fn default_screen_mode() -> String {
     "full".into()
+}
+fn default_mode() -> String {
+    "aa".into()
+}
+fn default_apps_bitrate() -> u32 {
+    2500
 }
 
 #[derive(Deserialize)]
@@ -224,6 +261,16 @@ enum ClientJsonCmd {
     Keyframe,
     #[serde(rename = "viewport")]
     Viewport { w: u16, h: u16 },
+    #[serde(rename = "move_pip")]
+    MovePip {
+        task_id: u32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        #[serde(default)]
+        r#final: bool,
+    },
 }
 
 #[derive(Deserialize)]
@@ -232,6 +279,12 @@ struct KmActionPayload {
     task_id: Option<u32>,
     component: Option<String>,
     package: Option<String>,
+    x: Option<i32>,
+    y: Option<i32>,
+    w: Option<i32>,
+    h: Option<i32>,
+    #[serde(default)]
+    r#final: Option<bool>,
 }
 
 fn now_ms() -> u64 {
@@ -263,6 +316,9 @@ async fn status_handler(State(app): State<AppState>) -> Json<StatusResponse> {
     Json(StatusResponse {
         version: env!("CARGO_PKG_VERSION"),
         uptime_s: state.started_at.elapsed().as_secs(),
+        mode: app.mode.clone(),
+        apps_bitrate_kbps: state.current_apps_bitrate_kbps(),
+        launcher_visible: state.is_launcher_visible(),
         aa_connected: state.aa_connected.load(Ordering::Relaxed),
         video_ready: state.video_ready.load(Ordering::Relaxed),
         video_paused: state.video_paused.load(Ordering::Relaxed),
@@ -360,6 +416,15 @@ async fn get_config_handler(State(app): State<AppState>) -> Json<UiConfigView> {
     let map = tokio::task::spawn_blocking(move || read_env_map(&path))
         .await
         .unwrap_or_default();
+    let mode = map
+        .get("MODE")
+        .map(|s| if s.eq_ignore_ascii_case("apps") { "apps".to_string() } else { "aa".to_string() })
+        .unwrap_or_else(|| app.mode.clone());
+    let apps_bitrate_kbps = map
+        .get("APPS_BITRATE")
+        .and_then(|s| s.parse::<u32>().ok())
+        .map(|b| b.clamp(1000, 10000))
+        .unwrap_or(app.apps_bitrate_kbps);
     let resolution = map
         .get("RESOLUTION")
         .cloned()
@@ -382,7 +447,10 @@ async fn get_config_handler(State(app): State<AppState>) -> Json<UiConfigView> {
         .get("SCREEN_MODE")
         .cloned()
         .unwrap_or_else(|| app.screen_mode.clone());
-    let pending_restart = resolution != app.resolution_name
+    let running_bitrate = app.bridge.current_apps_bitrate_kbps();
+    let pending_restart = mode != app.mode
+        || apps_bitrate_kbps != running_bitrate
+        || resolution != app.resolution_name
         || fps != app.bridge.preset.fps
         || dpi != app.bridge.preset.dpi
         || audio_sinks != app.audio_sinks
@@ -390,6 +458,8 @@ async fn get_config_handler(State(app): State<AppState>) -> Json<UiConfigView> {
         || hide_clock != app.hide_clock
         || screen_mode != app.bridge.screen_mode;
     Json(UiConfigView {
+        mode,
+        apps_bitrate_kbps,
         resolution,
         fps,
         dpi,
@@ -410,6 +480,17 @@ async fn post_config_handler(
         Ok(p) => p,
         Err(rej) => return api_error(rej.status(), format!("Invalid config JSON: {}", rej.body_text())),
     };
+    let mode = match payload.mode.as_str() {
+        m @ ("aa" | "apps") => m,
+        other => return api_error(StatusCode::BAD_REQUEST, format!("Unsupported mode '{}'", other)),
+    };
+    if !(1000..=10000).contains(&payload.apps_bitrate_kbps) {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            format!("Bitrate {} kbps out of range 1000-10000", payload.apps_bitrate_kbps),
+        );
+    }
+    let apps_bitrate_kbps = payload.apps_bitrate_kbps;
     let res = match payload.resolution.as_str() {
         r @ ("480p" | "720p" | "1080p") => r,
         other => return api_error(StatusCode::BAD_REQUEST, format!("Unsupported resolution '{}'", other)),
@@ -432,6 +513,8 @@ async fn post_config_handler(
     }
 
     let updates = vec![
+        ("MODE", mode.to_string()),
+        ("APPS_BITRATE", apps_bitrate_kbps.to_string()),
         ("RESOLUTION", res.to_string()),
         ("FPS", fps.to_string()),
         ("DPI", dpi.to_string()),
@@ -445,7 +528,32 @@ async fn post_config_handler(
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to save config: {}", e));
     }
 
-    let unchanged = res == app.resolution_name
+    let running_bitrate = app.bridge.current_apps_bitrate_kbps();
+    let only_bitrate_changed = mode == "apps"
+        && app.mode == "apps"
+        && apps_bitrate_kbps != running_bitrate
+        && res == app.resolution_name
+        && fps == app.bridge.preset.fps
+        && dpi == app.bridge.preset.dpi
+        && payload.audio_sinks == app.audio_sinks
+        && payload.left_hand == app.left_hand
+        && payload.hide_clock == app.hide_clock
+        && screen_mode == app.bridge.screen_mode;
+    if only_bitrate_changed {
+        log::info!(
+            "Applying Direct Apps bitrate live: {} -> {} kbps (no restart)",
+            running_bitrate,
+            apps_bitrate_kbps
+        );
+        app.bridge.set_apps_bitrate_live(apps_bitrate_kbps).await;
+        let _ = app.bridge.config_tx.send(app.bridge.config_json().await);
+        return (StatusCode::OK, Json(json!({ "ok": true, "restarting": false, "live": true })))
+            .into_response();
+    }
+
+    let unchanged = mode == app.mode
+        && apps_bitrate_kbps == running_bitrate
+        && res == app.resolution_name
         && fps == app.bridge.preset.fps
         && dpi == app.bridge.preset.dpi
         && payload.audio_sinks == app.audio_sinks
@@ -459,7 +567,9 @@ async fn post_config_handler(
     }
 
     log::info!(
-        "Config updated from Tesla browser UI: res={} fps={} dpi={} lhd={} clock_hide={} mode={} -> restarting daemon",
+        "Config updated from Tesla browser UI: mode={} bitrate={}k res={} fps={} dpi={} lhd={} clock_hide={} screen={} -> restarting daemon",
+        mode,
+        apps_bitrate_kbps,
         res,
         fps,
         dpi,
@@ -476,8 +586,13 @@ async fn reset_aa_handler(State(app): State<AppState>) -> Response {
     if app.bridge.exit_requested.load(Ordering::Relaxed) {
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "Bridge is already restarting");
     }
-    log::warn!("AA reset requested from Tesla browser UI -> exiting (42)");
-    app.bridge.request_exit(42, "reset");
+    if app.bridge.is_apps_mode() {
+        log::warn!("Direct Apps display reset requested from Tesla browser UI -> exiting (0)");
+        app.bridge.request_exit(0, "reset");
+    } else {
+        log::warn!("AA reset requested from Tesla browser UI -> exiting (42)");
+        app.bridge.request_exit(42, "reset");
+    }
     (StatusCode::ACCEPTED, Json(json!({ "ok": true, "resetting": true }))).into_response()
 }
 
@@ -523,6 +638,34 @@ async fn km_icon_handler(
     }
 }
 
+#[derive(Deserialize, Default)]
+struct InstalledAppsQuery {
+    #[serde(default)]
+    force: Option<String>,
+}
+
+async fn installed_apps_handler(
+    State(app): State<AppState>,
+    Query(q): Query<InstalledAppsQuery>,
+) -> Response {
+    let force = q
+        .force
+        .as_deref()
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    match app.bridge.direct_installed_apps(force).await {
+        Ok(apps) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "mode": app.mode,
+                "apps": apps,
+            })),
+        )
+            .into_response(),
+        Err(e) => api_error(StatusCode::SERVICE_UNAVAILABLE, e),
+    }
+}
+
 async fn km_action_handler(
     State(app): State<AppState>,
     payload: Result<Json<KmActionPayload>, JsonRejection>,
@@ -532,12 +675,21 @@ async fn km_action_handler(
         Err(rej) => {
             return api_error(
                 rej.status(),
-                format!("Invalid Koala Mirror action JSON: {}", rej.body_text()),
+                format!("Invalid app action JSON: {}", rej.body_text()),
             );
         }
     };
 
     match req.action.as_str() {
+        "launch" => {
+            let Some(comp) = req.component.as_deref() else {
+                return api_error(StatusCode::BAD_REQUEST, "Missing component");
+            };
+            match app.bridge.direct_launch(comp).await {
+                Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
+                Err(e) => km_action_error_response(e),
+            }
+        }
         "focus" => match app
             .bridge
             .km_focus(req.component.as_deref(), req.task_id)
@@ -546,10 +698,27 @@ async fn km_action_handler(
             Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
             Err(e) => km_action_error_response(e),
         },
-        "minimize" => match app.bridge.km_minimize().await {
+        "minimize" => match app.bridge.km_minimize(req.task_id).await {
             Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
             Err(e) => km_action_error_response(e),
         },
+        "move_pip" | "resize_task" => {
+            let (Some(tid), Some(x), Some(y), Some(w), Some(h)) =
+                (req.task_id, req.x, req.y, req.w, req.h)
+            else {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "Missing task_id, x, y, w, or h for move_pip",
+                );
+            };
+            let is_final = req.r#final.unwrap_or(true);
+            match app.bridge.km_move_pip(tid, x, y, w, h, is_final).await {
+                Ok(bounds) => {
+                    (StatusCode::OK, Json(json!({ "ok": true, "bounds": bounds }))).into_response()
+                }
+                Err(e) => km_action_error_response(e),
+            }
+        }
         "close" => match app
             .bridge
             .km_close(
@@ -576,7 +745,7 @@ async fn km_action_handler(
         }
         other => api_error(
             StatusCode::BAD_REQUEST,
-            format!("Unsupported Koala Mirror action '{}'", other),
+            format!("Unsupported app action '{}'", other),
         ),
     }
 }
@@ -911,6 +1080,18 @@ async fn handle_ws(socket: WebSocket, app: AppState) {
                         ClientJsonCmd::Viewport { w, h } => {
                             recv_state.update_viewport(w, h).await;
                         }
+                        ClientJsonCmd::MovePip {
+                            task_id,
+                            x,
+                            y,
+                            w,
+                            h,
+                            r#final,
+                        } => {
+                            recv_state
+                                .send_move_pip_fast(task_id, x, y, w, h, r#final)
+                                .await;
+                        }
                     }
                 }
                 Message::Close(_) => break,
@@ -1054,32 +1235,56 @@ async fn main() {
     let _aa_setup = android_auto::setup();
 
     let args = Args::parse();
+    let mode = if args.mode.eq_ignore_ascii_case("apps") {
+        "apps".to_string()
+    } else {
+        "aa".to_string()
+    };
+    let apps_bitrate_kbps = args.apps_bitrate.clamp(1000, 10000);
     let preset = VideoPreset::from_params(&args.resolution, args.fps, args.dpi);
     log::info!(
-        "Starting tesla-aa-daemon v{} ({}x{} @ {}fps, {}dpi, audio_sinks={})",
+        "Starting tesla-aa-daemon v{} (mode={}, {}x{} @ {}fps, {}dpi, apps_bitrate={}kbps, audio_sinks={})",
         env!("CARGO_PKG_VERSION"),
+        mode,
         preset.width,
         preset.height,
         preset.fps,
         preset.dpi,
+        apps_bitrate_kbps,
         args.audio_sinks
     );
 
-    let shared = SharedBridgeState::new(
-        preset,
+    let shared = SharedBridgeState::new_with_mode(
+        preset.clone(),
         Some(args.viewport_file.clone()),
         args.screen_mode.clone(),
         args.night_mode,
+        mode.clone(),
+        apps_bitrate_kbps,
+        args.left_hand,
     );
 
-    let aa_shared = shared.clone();
-    let aa_addr = args.aa_addr.clone();
-    let audio_sinks = args.audio_sinks;
-    let left_hand = args.left_hand;
-    let hide_clock = args.hide_clock;
-    tokio::spawn(async move {
-        run_aa_connector(aa_addr, audio_sinks, left_hand, hide_clock, aa_shared).await;
-    });
+    if let Some(direct_handle) = shared.direct.clone() {
+        let direct_cfg = DirectConfig {
+            dex_path: args.display_server_dex.clone(),
+            port: args.direct_port,
+            fps: preset.fps,
+            dpi: preset.dpi,
+        };
+        let direct_shared = shared.clone();
+        tokio::spawn(async move {
+            run_direct_connector(direct_cfg, direct_handle, direct_shared).await;
+        });
+    } else {
+        let aa_shared = shared.clone();
+        let aa_addr = args.aa_addr.clone();
+        let audio_sinks = args.audio_sinks;
+        let left_hand = args.left_hand;
+        let hide_clock = args.hide_clock;
+        tokio::spawn(async move {
+            run_aa_connector(aa_addr, audio_sinks, left_hand, hide_clock, aa_shared).await;
+        });
+    }
 
     // Periodic 10s video telemetry roll-up (updates rolling rx_fps/rx_kbps; logs only when active).
     let stats_shared = shared.clone();
@@ -1112,6 +1317,8 @@ async fn main() {
         bridge: shared.clone(),
         config_file: args.config_file.clone(),
         config_lock: Arc::new(Mutex::new(())),
+        mode,
+        apps_bitrate_kbps,
         resolution_name: args.resolution.clone(),
         audio_sinks: args.audio_sinks,
         left_hand: args.left_hand,
@@ -1125,6 +1332,7 @@ async fn main() {
         .route("/api/status", get(status_handler))
         .route("/api/config", get(get_config_handler).post(post_config_handler))
         .route("/api/reset-aa", post(reset_aa_handler))
+        .route("/api/apps/installed", get(installed_apps_handler))
         .route("/api/km/apps", get(km_apps_handler))
         .route("/api/km/action", post(km_action_handler))
         .route("/api/km/icon/{pkg}", get(km_icon_handler))
@@ -1249,6 +1457,10 @@ mod tests {
             "16_9",
             "--night-mode",
             "true",
+            "--mode",
+            "apps",
+            "--apps-bitrate",
+            "4000",
             "--cert",
             "/tmp/fullchain.pem",
             "--key",
@@ -1256,6 +1468,8 @@ mod tests {
             "--audio-sinks",
         ])
         .expect("ctl.sh CLI flags must parse");
+        assert_eq!(args.mode, "apps");
+        assert_eq!(args.apps_bitrate, 4000);
         assert_eq!(args.resolution, "1080p");
         assert_eq!(args.fps, 60);
         assert_eq!(args.dpi, 200);
@@ -1288,6 +1502,50 @@ mod tests {
         assert_eq!(p.task_id, Some(47554));
         assert_eq!(p.package.as_deref(), Some("com.google.android.youtube"));
         assert!(p.component.is_none());
+
+        let launch_p: KmActionPayload = serde_json::from_str(
+            r#"{"action":"launch","component":"com.google.android.youtube/.HomeActivity"}"#,
+        )
+        .unwrap();
+        assert_eq!(launch_p.action, "launch");
+        assert_eq!(
+            launch_p.component.as_deref(),
+            Some("com.google.android.youtube/.HomeActivity")
+        );
+
+        let cfg_p: UiConfigPayload = serde_json::from_str(
+            r#"{"mode":"apps","apps_bitrate_kbps":4000,"resolution":"720p","fps":30,"dpi":175,"audio_sinks":false}"#,
+        )
+        .unwrap();
+        assert_eq!(cfg_p.mode, "apps");
+        assert_eq!(cfg_p.apps_bitrate_kbps, 4000);
+
+        let ws_pip = serde_json::from_str::<ClientJsonCmd>(
+            r#"{"type":"move_pip","task_id":55,"x":120,"y":80,"w":320,"h":180,"final":true}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            ws_pip,
+            ClientJsonCmd::MovePip {
+                task_id: 55,
+                x: 120,
+                y: 80,
+                w: 320,
+                h: 180,
+                r#final: true
+            }
+        ));
+
+        let http_pip: KmActionPayload = serde_json::from_str(
+            r#"{"action":"move_pip","task_id":55,"x":120,"y":80,"w":320,"h":180}"#,
+        )
+        .unwrap();
+        assert_eq!(http_pip.action, "move_pip");
+        assert_eq!(http_pip.task_id, Some(55));
+        assert_eq!(
+            (http_pip.x, http_pip.y, http_pip.w, http_pip.h),
+            (Some(120), Some(80), Some(320), Some(180))
+        );
     }
 
     #[tokio::test]

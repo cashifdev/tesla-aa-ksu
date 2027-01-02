@@ -166,7 +166,7 @@
     </div>
     <div class="grid">
       <div class="pill"><span>Daemon</span><span id="st-run" class="badge warn">...</span></div>
-      <div class="pill"><span>AA :5277</span><span id="st-aa" class="badge warn">...</span></div>
+      <div class="pill"><span id="st-aa-lbl">AA :5277</span><span id="st-aa" class="badge warn">...</span></div>
       <div class="pill"><span>Tesla BT</span><span id="st-bt" class="badge warn">...</span></div>
       <div class="pill"><span>Hotspot</span><span id="st-hs" class="badge warn">...</span></div>
       <div class="pill"><span>iptables NAT</span><span id="st-ipt" class="badge warn">...</span></div>
@@ -221,14 +221,30 @@
 
   <div class="card">
     <div class="card-head"><h2>Display, Layout &amp; Network</h2></div>
+    <div class="field">
+      <label>Operating Mode<span class="hint">Direct Apps skips Koala Mirror &amp; AA to save RAM/battery</span></label>
+      <select id="cfg-MODE" onchange="syncModeFields()">
+        <option value="aa" selected>Android Auto</option>
+        <option value="apps">Direct Apps</option>
+      </select>
+    </div>
     <div class="field"><label>HTTPS Domain</label><input id="cfg-DOMAIN" type="text" value="aa.example.com"></div>
     <div class="field"><label>Virtual IP</label><input id="cfg-VIRTUAL_IP" type="text" value="3.3.3.3"></div>
-    <div class="field">
+    <div class="field aa-field">
       <label>Resolution</label>
       <select id="cfg-RESOLUTION">
         <option value="480p">800×480 (480p)</option>
         <option value="720p" selected>1280×720 (720p)</option>
         <option value="1080p">1920×1080 (1080p Max)</option>
+      </select>
+    </div>
+    <div class="field apps-field" style="display:none">
+      <label>Video Bitrate<span class="hint">Native Tesla viewport (zero margins)</span></label>
+      <select id="cfg-APPS_BITRATE">
+        <option value="1500">1.5 Mbps (Light)</option>
+        <option value="2500" selected>2.5 Mbps (Balanced)</option>
+        <option value="4000">4.0 Mbps (Sharp)</option>
+        <option value="6000">6.0 Mbps (High)</option>
       </select>
     </div>
     <div class="field">
@@ -242,28 +258,28 @@
       <label>Layout Scale (DPI)</label>
       <input id="cfg-DPI" type="number" min="100" max="320" value="200">
     </div>
-    <div class="field">
+    <div class="field aa-field">
       <label>Screen Mode</label>
       <select id="cfg-SCREEN_MODE">
         <option value="full" selected>Full Auto (Fit Browser)</option>
         <option value="16_9">Wide 16:9 (Coolwalk)</option>
       </select>
     </div>
-    <div class="field">
+    <div class="field aa-field">
       <label>Dock Side</label>
       <select id="cfg-LEFT_HAND">
         <option value="true" selected>Left (LHD)</option>
         <option value="false">Right (RHD)</option>
       </select>
     </div>
-    <div class="field">
+    <div class="field aa-field">
       <label>AA Status Clock</label>
       <select id="cfg-HIDE_CLOCK">
         <option value="false" selected>Show</option>
         <option value="true">Hide</option>
       </select>
     </div>
-    <div class="field">
+    <div class="field aa-field">
       <label>Appearance</label>
       <select id="cfg-NIGHT_MODE">
         <option value="true" selected>Dark / Night Mode</option>
@@ -296,10 +312,16 @@
 const CTL = '/data/adb/modules/tesla_aa_ksu/bin/ctl.sh';
 const CFG = '/data/adb/tesla_aa_ksu/config.env';
 const CONFIG_KEYS = [
-  'DOMAIN', 'VIRTUAL_IP', 'RESOLUTION', 'FPS', 'DPI',
+  'MODE', 'APPS_BITRATE', 'DOMAIN', 'VIRTUAL_IP', 'RESOLUTION', 'FPS', 'DPI',
   'LEFT_HAND', 'HIDE_CLOCK', 'SCREEN_MODE', 'NIGHT_MODE',
   'AUTO_BT_WATCH', 'TESLA_BT_MATCH', 'AUTO_HOTSPOT', 'DISCONNECT_DELAY', 'AUTO_START'
 ];
+
+function syncModeFields() {
+  const isApps = (document.getElementById('cfg-MODE')?.value || 'aa') === 'apps';
+  document.querySelectorAll('.aa-field').forEach((el) => { el.style.display = isApps ? 'none' : ''; });
+  document.querySelectorAll('.apps-field').forEach((el) => { el.style.display = isApps ? '' : 'none'; });
+}
 let cbSeq = 0;
 let activeLogTab = 'bt';
 let resetArmed = false;
@@ -405,6 +427,7 @@ async function loadConfig() {
       const el = document.getElementById('cfg-' + m[1]);
       if (el) el.value = m[2];
     }
+    syncModeFields();
   } catch (e) {
     showError(e.message);
   }
@@ -423,6 +446,8 @@ async function saveConfig() {
     for (const k of CONFIG_KEYS) {
       let v = (document.getElementById('cfg-' + k)?.value || '').replace(/["'`$\\\r\n]/g, '');
       if (k === 'DPI') v = String(Math.max(100, Math.min(320, Number(v) || 200)));
+      if (k === 'APPS_BITRATE') v = String(Math.max(1000, Math.min(10000, Number(v) || 2500)));
+      if (k === 'MODE') v = v === 'apps' ? 'apps' : 'aa';
       if (k === 'DISCONNECT_DELAY') v = String(Math.max(10, Math.min(600, Number(v) || 60)));
       lines.push(`${k}="${v}"`);
     }
@@ -453,9 +478,15 @@ async function refreshAll() {
       const idx = part.indexOf('=');
       if (idx > 0) kv[part.slice(0, idx)] = part.slice(idx + 1);
     }
+    const isAppsMode = kv.mode === 'apps';
     setBadge('st-watch', kv.bt_watch === 'true' ? 'Watcher Active' : 'Watcher Off', kv.bt_watch === 'true' ? 'ok' : 'err');
     setBadge('st-run', kv.running === 'true' ? `Running #${kv.pid || ''}` : 'Stopped', kv.running === 'true' ? 'ok' : 'err');
-    setBadge('st-aa', kv.aa_5277 === 'true' ? 'Listening' : 'Off', kv.aa_5277 === 'true' ? 'ok' : 'err');
+    document.getElementById('st-aa-lbl').textContent = isAppsMode ? 'Backend' : 'AA :5277';
+    if (isAppsMode) {
+      setBadge('st-aa', kv.running === 'true' ? 'Direct Apps' : 'Idle', kv.running === 'true' ? 'ok' : 'warn');
+    } else {
+      setBadge('st-aa', kv.aa_5277 === 'true' ? 'Listening' : 'Off', kv.aa_5277 === 'true' ? 'ok' : 'err');
+    }
     setBadge('st-bt', kv.tesla_bt === 'true' ? 'Connected' : 'Disconnected', kv.tesla_bt === 'true' ? 'ok' : 'warn');
     setBadge(
       'st-hs',
@@ -487,7 +518,12 @@ async function refreshAll() {
     urlSpan.appendChild(strong);
     const modeTag = document.createElement('span');
     modeTag.className = 'badge info';
-    modeTag.textContent = `${kv.res || '720p'}@${kv.fps || '30'} • ${kv.night_mode === 'true' ? 'Dark' : 'Light'}`;
+    if (isAppsMode) {
+      const mbps = ((Number(kv.apps_bitrate) || 2500) / 1000).toFixed(1).replace(/\.0$/, '');
+      modeTag.textContent = `Direct Apps • ${mbps}M@${kv.fps || '30'}`;
+    } else {
+      modeTag.textContent = `${kv.res || '720p'}@${kv.fps || '30'} • ${kv.night_mode === 'true' ? 'Dark' : 'Light'}`;
+    }
     urlBox.replaceChildren(urlSpan, modeTag);
 
     await refreshLogs();

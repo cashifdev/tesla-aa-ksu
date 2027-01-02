@@ -40,6 +40,8 @@ load_defaults() {
   VIRTUAL_IP="${VIRTUAL_IP:-3.3.3.3}"
   HTTPS_PORT="$(num_or "$HTTPS_PORT" 8443)"
   HTTP_PORT="$(num_or "$HTTP_PORT" 8080)"
+  case "$MODE" in apps) ;; *) MODE="aa" ;; esac
+  APPS_BITRATE="$(num_or "$APPS_BITRATE" 2500)"
   RESOLUTION="${RESOLUTION:-720p}"
   FPS="$(num_or "$FPS" 60)"
   DPI="$(num_or "$DPI" 160)"
@@ -118,14 +120,35 @@ trim_log() {
   fi
 }
 
-# Kill every process matching an exact regex on cmdline (excluding self and parent shell)
+# Collect space-padded ancestor PIDs of $$ up to PID 1 so we never kill caller shells
+ancestor_pids() {
+  CUR="$$"
+  OUT=" $CUR "
+  DEPTH=0
+  while [ -n "$CUR" ] && [ "$CUR" -gt 1 ] 2>/dev/null && [ "$DEPTH" -lt 32 ]; do
+    NEXT="$(awk '{ sub(/^.*\) /, ""); print $2; exit }' "/proc/$CUR/stat" 2>/dev/null)"
+    case "$NEXT" in
+      ''|*[!0-9]*) break ;;
+    esac
+    case "$OUT" in
+      *" $NEXT "*) break ;;
+    esac
+    OUT="${OUT}${NEXT} "
+    CUR="$NEXT"
+    DEPTH=$((DEPTH + 1))
+  done
+  echo "$OUT"
+}
+
+# Kill every process matching an exact regex on cmdline (excluding self and all ancestors)
 kill_by_cmdline() {
   PATTERN="$1"
   SIG="${2:--TERM}"
+  SKIP="$(ancestor_pids)"
   for P in $(pgrep -f "$PATTERN" 2>/dev/null); do
-    if [ "$P" = "$$" ] || [ "$P" = "$PPID" ]; then
-      continue
-    fi
+    case "$SKIP" in
+      *" $P "*) continue ;;
+    esac
     kill "$SIG" "$P" 2>/dev/null || true
   done
 }
@@ -298,13 +321,16 @@ launch_daemon_once() {
   AUDIO_ARG=""
   [ "$AUDIO_SINKS" = "true" ] && AUDIO_ARG="--audio-sinks"
 
-  echo "=== Starting tesla-aa-daemon $(date) ===" >> "$LOG_FILE"
+  echo "=== Starting tesla-aa-daemon (mode=$MODE) $(date) ===" >> "$LOG_FILE"
   # shellcheck disable=SC2086
   RUST_LOG="warn,tesla_aa_daemon=info,android_auto::mediastatus=off" "$DAEMON" \
     --aa-addr 127.0.0.1:5277 \
     --https-listen "0.0.0.0:$HTTPS_PORT" \
     --http-listen "127.0.0.1:$HTTP_PORT" \
     --domain "$DOMAIN" \
+    --mode "$MODE" \
+    --apps-bitrate "$APPS_BITRATE" \
+    --display-server-dex "$MODDIR/bin/VirtualDisplayServer.dex" \
     --resolution "$RESOLUTION" \
     --fps "$FPS" \
     --dpi "$DPI" \
@@ -321,7 +347,7 @@ launch_daemon_once() {
   wait "$DPID"
   RC=$?
   echo "=== tesla-aa-daemon exited ($RC) at $(date) ===" >> "$LOG_FILE"
-  if [ "$RC" -eq 42 ]; then
+  if [ "$RC" -eq 42 ] && [ "$MODE" = "aa" ]; then
     echo "=== Auto-resetting Android Auto Head Unit Server after handshake timeout ===" >> "$LOG_FILE"
     reset_aa_server
   fi
@@ -338,8 +364,17 @@ run_supervisor() {
   wakelock_on
   FAST_FAILS=0
   while [ -f "$WANT_FILE" ]; do
+    [ -f "$CFG" ] && . "$CFG"
+    load_defaults
     trim_log "$LOG_FILE" 262144 150
-    start_aa_server
+    if [ "$MODE" = "apps" ]; then
+      if aa_port_open || pgrep -f com.google.android.projection.gearhead >/dev/null 2>&1; then
+        echo "=== Direct Apps Mode active -> stopping gearhead to reclaim RAM/CPU ===" >> "$LOG_FILE"
+        stop_aa_server
+      fi
+    else
+      start_aa_server
+    fi
     iptables_ensure
     T0="$(date +%s)"
     launch_daemon_once
@@ -368,8 +403,16 @@ run_supervisor() {
 
 do_start() {
   acquire_lock
+  [ -f "$CFG" ] && . "$CFG"
+  load_defaults
   touch "$WANT_FILE"
-  start_aa_server
+  if [ "$MODE" = "apps" ]; then
+    if aa_port_open || pgrep -f com.google.android.projection.gearhead >/dev/null 2>&1; then
+      stop_aa_server
+    fi
+  else
+    start_aa_server
+  fi
   iptables_on
 
   if is_running && sup_running; then
@@ -412,6 +455,7 @@ do_stop() {
   rm -f "$WANT_FILE"
   kill_by_cmdline "/ctl\.sh _supervise$" -TERM
   pkill -TERM -x tesla-aa-daemon 2>/dev/null || true
+  kill_by_cmdline "VirtualDisplayServer" -TERM
   # Wait up to 1.5s for a clean exit before escalating
   i=0
   while [ "$i" -lt 6 ]; do
@@ -421,6 +465,7 @@ do_stop() {
   done
   kill_by_cmdline "/ctl\.sh _supervise$" -KILL
   pkill -KILL -x tesla-aa-daemon 2>/dev/null || true
+  kill_by_cmdline "VirtualDisplayServer" -KILL
   rm -f "$PID_FILE" "$SUP_PID_FILE"
   wakelock_off
   iptables_off
@@ -640,7 +685,7 @@ do_status() {
   THERMAL="$(dumpsys thermalservice 2>/dev/null | awk -F': *' '/Thermal Status:/{print $2; exit}')"
   THERMAL="$(num_or "$THERMAL" "")"
 
-  echo "running=$RUNNING pid=$PID supervisor=$SUP want=$WANT bt_watch=$WATCH tesla_bt=$BT_CONN hotspot=$HS_ON hs_owner=$HS_OWNER aa_5277=$AA_5277 cert_ok=$CERT_OK iptables=$IPT_OK domain=$DOMAIN vip=$VIRTUAL_IP res=$RESOLUTION fps=$FPS dpi=$DPI audio_sinks=$AUDIO_SINKS left_hand=$LEFT_HAND hide_clock=$HIDE_CLOCK screen_mode=$SCREEN_MODE night_mode=$NIGHT_MODE bat_temp=$BAT_TEMP bat_level=$BAT_LEVEL thermal_status=$THERMAL"
+  echo "running=$RUNNING pid=$PID supervisor=$SUP want=$WANT bt_watch=$WATCH tesla_bt=$BT_CONN hotspot=$HS_ON hs_owner=$HS_OWNER aa_5277=$AA_5277 cert_ok=$CERT_OK iptables=$IPT_OK domain=$DOMAIN vip=$VIRTUAL_IP mode=$MODE apps_bitrate=$APPS_BITRATE res=$RESOLUTION fps=$FPS dpi=$DPI audio_sinks=$AUDIO_SINKS left_hand=$LEFT_HAND hide_clock=$HIDE_CLOCK screen_mode=$SCREEN_MODE night_mode=$NIGHT_MODE bat_temp=$BAT_TEMP bat_level=$BAT_LEVEL thermal_status=$THERMAL"
 }
 
 case "$1" in

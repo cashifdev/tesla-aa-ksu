@@ -11,6 +11,8 @@ DOMAIN="aa.example.com"
 VIRTUAL_IP="3.3.3.3"
 HTTPS_PORT="8443"
 HTTP_PORT="8080"
+MODE="aa"
+APPS_BITRATE="2500"
 RESOLUTION="720p"
 FPS="60"
 DPI="160"
@@ -31,6 +33,7 @@ set_perm_recursive "$MODPATH" 0 0 0755 0644
 set_perm "$MODPATH/bin/tesla-aa-daemon" 0 0 0755
 set_perm "$MODPATH/bin/HotspotCtl.dex" 0 0 0644
 set_perm "$MODPATH/bin/IconExtractor.dex" 0 0 0644
+set_perm "$MODPATH/bin/VirtualDisplayServer.dex" 0 0 0644
 set_perm "$MODPATH/bin/ctl.sh" 0 0 0755
 set_perm "$MODPATH/service.sh" 0 0 0755
 set_perm "$MODPATH/action.sh" 0 0 0755

@@ -363,6 +363,608 @@
   #splash-sub { font-size: 13px; color: var(--muted); max-width: 78vw; text-align: center; line-height: 1.4; }
   #splash-hint { font-size: 11.5px; color: var(--dim); max-width: 78vw; text-align: center; }
 
+  /* Built-in HTML App Launcher Grid (Direct Root Apps Mode) */
+  #launcher-overlay {
+    position: absolute; inset: 0; z-index: 15;
+    display: flex; flex-direction: column;
+    background: radial-gradient(circle at 50% 0%, #111c2f 0%, #060910 68%);
+    opacity: 0; pointer-events: none;
+    transform: scale(0.985);
+    transition: opacity .18s ease, transform .18s ease;
+  }
+  #launcher-overlay.open {
+    opacity: 1; pointer-events: auto; transform: scale(1);
+  }
+  .launcher-head {
+    flex: 0 0 auto;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px 14px;
+    flex-wrap: wrap;
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(10, 15, 25, .72);
+    backdrop-filter: blur(12px);
+  }
+  .launcher-head-left {
+    display: flex; align-items: center; gap: 12px;
+    flex-wrap: wrap; min-width: 0;
+  }
+  .launcher-title-wrap {
+    display: flex; align-items: baseline; gap: 8px; min-width: 0;
+  }
+  .launcher-title {
+    font-size: 18px; font-weight: 800; letter-spacing: -.2px; color: var(--text);
+  }
+  .launcher-count {
+    font-size: 12px; font-weight: 600; color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .launcher-tabs {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 3px; border-radius: 11px;
+    background: rgba(0, 0, 0, .42);
+    border: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .launcher-tab {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 34px; padding: 0 12px; border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent; color: var(--muted);
+    font-size: 12.5px; font-weight: 700; cursor: pointer;
+    outline: none; white-space: nowrap;
+    transition: background .14s ease, color .14s ease, border-color .14s ease, transform .1s ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .launcher-tab:hover { background: var(--surface-2); color: #fff; }
+  }
+  .launcher-tab:active { transform: scale(.95); }
+  .launcher-tab.active {
+    background: linear-gradient(180deg, rgba(14,165,233,.34) 0%, rgba(2,132,199,.32) 100%);
+    border-color: rgba(56, 189, 248, .52);
+    color: #f0f9ff;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.12);
+  }
+  .launcher-tab .tab-star {
+    color: #f59e0b; font-size: 12.5px; line-height: 1;
+  }
+  .launcher-tab-cnt {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 19px; height: 18px; padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .08);
+    color: #cbd5e1;
+    font-size: 10.5px; font-weight: 700; line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  .launcher-tab.active .launcher-tab-cnt {
+    background: rgba(56, 189, 248, .28);
+    color: #e0f2fe;
+  }
+  .launcher-tools {
+    display: flex; align-items: center; gap: 8px; flex: 1 1 220px; max-width: 310px; justify-content: flex-end;
+  }
+  .launcher-search-wrap {
+    position: relative; flex: 1 1 180px; max-width: 266px;
+  }
+  #launcher-search {
+    width: 100%; height: 38px; padding: 0 38px 0 13px;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, .07);
+    border: 1px solid var(--border-strong);
+    color: var(--text); font-size: 13.5px; font-weight: 500;
+    outline: none;
+    -webkit-user-select: text; user-select: text;
+    touch-action: manipulation;
+  }
+  #launcher-search::-webkit-search-cancel-button {
+    -webkit-appearance: none; appearance: none;
+  }
+  #launcher-search::placeholder { color: var(--dim); }
+  #launcher-search:focus { border-color: var(--accent-border); background: rgba(255, 255, 255, .1); }
+  #launcher-search-clear {
+    position: absolute; right: 5px; top: 50%; transform: translateY(-50%);
+    width: 28px; height: 28px; border-radius: 8px; border: none;
+    background: rgba(255, 255, 255, .12); color: #e2e8f0;
+    font-size: 17px; font-weight: 700; line-height: 1; cursor: pointer;
+    display: none; align-items: center; justify-content: center;
+    transition: background .14s ease, color .14s ease, transform .1s ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    #launcher-search-clear:hover { background: rgba(255, 255, 255, .22); color: #fff; }
+  }
+  #launcher-search-clear:active { transform: translateY(-50%) scale(.9); }
+  #launcher-search-clear.show { display: inline-flex; }
+  .launcher-body {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto;
+    padding: 16px 18px 24px;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+  }
+  #launcher-sections {
+    display: flex; flex-direction: column; gap: 20px;
+  }
+  .launcher-sec.hidden-sec,
+  .launcher-status.hidden-sec { display: none; }
+  .launcher-sec-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin-bottom: 10px; padding: 0 2px;
+  }
+  .launcher-sec-title {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 11.5px; font-weight: 800; text-transform: uppercase;
+    letter-spacing: .85px; color: var(--muted);
+  }
+  .launcher-sec-title .sec-star {
+    color: #f59e0b; font-size: 13px; line-height: 1;
+  }
+  .launcher-sec-cnt {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 20px; height: 18px; padding: 0 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .07);
+    color: #94a3b8;
+    font-size: 10.5px; font-weight: 700; letter-spacing: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .launcher-sec-action {
+    height: 28px; padding: 0 11px; border-radius: 8px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, .045);
+    color: var(--muted);
+    font-size: 11.5px; font-weight: 700; cursor: pointer;
+    outline: none;
+    transition: background .14s ease, color .14s ease, border-color .14s ease, transform .1s ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .launcher-sec-action:hover {
+      background: rgba(239, 68, 68, .16);
+      border-color: rgba(239, 68, 68, .4);
+      color: #fca5a5;
+    }
+  }
+  .launcher-sec-action:active {
+    transform: scale(.94);
+    background: rgba(239, 68, 68, .22);
+    border-color: rgba(239, 68, 68, .5);
+    color: #fecaca;
+  }
+  .launcher-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(106px, 1fr));
+    gap: 12px;
+  }
+  .launcher-tile {
+    position: relative;
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    padding: 14px 8px 10px; border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, .06);
+    background: rgba(255, 255, 255, .038);
+    color: var(--text); cursor: pointer; outline: none;
+    transition: background .14s ease, border-color .14s ease, transform .1s ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .launcher-tile:hover {
+      background: rgba(56, 189, 248, .12);
+      border-color: rgba(56, 189, 248, .42);
+    }
+  }
+  .launcher-tile:active { transform: scale(.94); background: var(--accent-bg); border-color: var(--accent-border); }
+  .launcher-tile:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(56, 189, 248, .35); }
+  .launcher-tile.is-running {
+    border-color: rgba(34, 197, 94, .36);
+    background: rgba(34, 197, 94, .06);
+  }
+  .launcher-tile.is-fav {
+    border-color: rgba(245, 158, 11, .24);
+  }
+  .launcher-tile.is-running.is-fav {
+    border-color: rgba(34, 197, 94, .44);
+  }
+  .launcher-icon-wrap {
+    position: relative; width: 52px; height: 52px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .launcher-icon-img {
+    width: 52px; height: 52px; border-radius: 13px;
+    object-fit: contain; pointer-events: none;
+    opacity: 0; transition: opacity .16s ease;
+  }
+  .launcher-icon-img.loaded { opacity: 1; }
+  .launcher-icon-img.no-fade { transition: none; opacity: 1; }
+  .launcher-icon-fallback {
+    position: absolute; inset: 0; border-radius: 13px;
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(135deg, rgba(56,189,248,.24) 0%, rgba(2,132,199,.24) 100%);
+    border: 1px solid rgba(56,189,248,.36);
+    color: #e0f2fe; font-size: 20px; font-weight: 800;
+    pointer-events: none;
+  }
+  .launcher-icon-fallback.hidden { display: none; }
+  .launcher-run-dot {
+    position: absolute; top: 9px; left: 9px;
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--ok); box-shadow: 0 0 8px rgba(34, 197, 94, .85);
+    display: none; pointer-events: none;
+  }
+  .launcher-tile.is-running .launcher-run-dot { display: block; }
+  .launcher-star-btn {
+    position: absolute; top: 3px; right: 3px; z-index: 2;
+    width: 30px; height: 30px; padding: 0; border-radius: 9px;
+    border: none; background: transparent;
+    color: rgba(226, 232, 240, .92);
+    opacity: .42;
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; outline: none;
+    transition: opacity .14s ease, color .14s ease, background .14s ease, transform .12s ease;
+  }
+  .launcher-star-btn svg {
+    width: 15px; height: 15px;
+    fill: none; stroke: currentColor; stroke-width: 2;
+    stroke-linejoin: round; pointer-events: none;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .launcher-star-btn:hover {
+      opacity: .92;
+      background: rgba(255, 255, 255, .1);
+    }
+  }
+  .launcher-star-btn:active { transform: scale(.86); opacity: 1; }
+  .launcher-tile.is-fav .launcher-star-btn {
+    color: #f59e0b;
+    opacity: 1;
+    filter: drop-shadow(0 0 4px rgba(245, 158, 11, .4));
+  }
+  .launcher-tile.is-fav .launcher-star-btn svg {
+    fill: currentColor;
+  }
+  .launcher-name {
+    font-size: 12px; font-weight: 600; color: #e2e8f0;
+    text-align: center; line-height: 1.25;
+    max-width: 100%; overflow: hidden;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    word-break: break-word;
+  }
+  .launcher-status {
+    padding: 36px 16px; text-align: center;
+    color: var(--muted); font-size: 13.5px; font-weight: 600;
+  }
+
+  /* Draggable Driver-Side Favorites Radial Bubble (Direct Apps Mode) */
+  #fav-fab-backdrop {
+    position: absolute; inset: 0; z-index: 25;
+    background: rgba(3, 6, 12, .32);
+    opacity: 0; pointer-events: none;
+    transition: opacity .18s ease;
+  }
+  #fav-fab-backdrop.open {
+    opacity: 1; pointer-events: auto;
+  }
+  #fav-fab-wrap {
+    position: absolute; top: 0; left: 0; z-index: 28;
+    width: 0; height: 0;
+    display: none;
+    pointer-events: none;
+    will-change: transform;
+  }
+  #fav-fab-wrap.show { display: block; }
+  #fav-fab {
+    position: absolute; top: -24px; left: -24px;
+    width: 48px; height: 48px; padding: 0; border-radius: 50%;
+    border: 1.5px solid rgba(245, 158, 11, .52);
+    background: radial-gradient(circle at 35% 30%, rgba(28, 39, 58, .92) 0%, rgba(10, 15, 25, .86) 100%);
+    backdrop-filter: blur(14px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .62), inset 0 1px 0 rgba(255, 255, 255, .18), 0 0 16px rgba(245, 158, 11, .2);
+    color: #f59e0b;
+    display: flex; align-items: center; justify-content: center;
+    cursor: grab; outline: none;
+    pointer-events: auto; touch-action: none;
+    transition: transform .18s cubic-bezier(.34, 1.56, .64, 1), border-color .16s ease, box-shadow .16s ease, background .16s ease;
+  }
+  #fav-fab svg {
+    width: 22px; height: 22px;
+    fill: currentColor; pointer-events: none;
+    transition: transform .22s cubic-bezier(.34, 1.56, .64, 1);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    #fav-fab:hover {
+      border-color: rgba(245, 158, 11, .85);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, .72), 0 0 20px rgba(245, 158, 11, .35);
+    }
+  }
+  #fav-fab.open {
+    border-color: var(--accent);
+    background: radial-gradient(circle at 35% 30%, rgba(14, 165, 233, .42) 0%, rgba(10, 18, 32, .94) 100%);
+    color: #fde68a;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .74), 0 0 22px rgba(56, 189, 248, .42);
+    transform: scale(1.06);
+  }
+  #fav-fab.open svg { transform: rotate(72deg) scale(1.08); }
+  #fav-fab.dragging {
+    cursor: grabbing;
+    transform: scale(1.12);
+    border-color: var(--accent);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, .82), 0 0 24px rgba(56, 189, 248, .46);
+    transition: none;
+  }
+  #fav-radial {
+    position: absolute; top: 0; left: 0;
+    width: 0; height: 0;
+    pointer-events: none;
+  }
+  .fav-radial-item {
+    position: absolute; top: -22px; left: -22px;
+    width: 44px; height: 44px; padding: 0; border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, .18);
+    background: rgba(13, 19, 31, .9);
+    backdrop-filter: blur(14px);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, .64), inset 0 1px 0 rgba(255, 255, 255, .14);
+    color: #e2e8f0;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; outline: none;
+    pointer-events: none; opacity: 0;
+    transform: translate3d(0, 0, 0) scale(.3);
+    transition: transform .2s cubic-bezier(.4, 0, .2, 1), opacity .15s ease, border-color .14s ease, background .14s ease;
+    will-change: transform, opacity;
+  }
+  #fav-radial.open .fav-radial-item {
+    pointer-events: auto;
+    opacity: 1;
+    transform: translate3d(var(--tx, 0px), var(--ty, 0px), 0) scale(1);
+    transition: transform .28s cubic-bezier(.34, 1.56, .64, 1) var(--delay, 0ms), opacity .18s ease var(--delay, 0ms), border-color .14s ease, background .14s ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .fav-radial-item:hover {
+      border-color: rgba(56, 189, 248, .75);
+      background: rgba(24, 38, 58, .96);
+    }
+  }
+  .fav-radial-item:active {
+    transform: translate3d(var(--tx, 0px), var(--ty, 0px), 0) scale(.9) !important;
+  }
+  .fav-radial-item.is-grid {
+    border-color: rgba(56, 189, 248, .5);
+    background: linear-gradient(180deg, rgba(14, 165, 233, .34) 0%, rgba(2, 132, 199, .32) 100%);
+    color: #e0f2fe;
+  }
+  .fav-radial-item.is-grid svg {
+    width: 20px; height: 20px;
+    fill: none; stroke: currentColor; stroke-width: 2;
+    stroke-linecap: round; stroke-linejoin: round; pointer-events: none;
+  }
+  .fav-radial-icon {
+    width: 34px; height: 34px; border-radius: 9px;
+    object-fit: contain; pointer-events: none;
+    opacity: 0; transition: opacity .15s ease;
+  }
+  .fav-radial-icon.loaded { opacity: 1; }
+  .fav-radial-icon.no-fade { transition: none; opacity: 1; }
+  .fav-radial-fallback {
+    position: absolute;
+    width: 32px; height: 32px; border-radius: 9px;
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(135deg, rgba(56,189,248,.24) 0%, rgba(2,132,199,.24) 100%);
+    border: 1px solid rgba(56,189,248,.36);
+    color: #e0f2fe; font-size: 14px; font-weight: 800;
+    pointer-events: none;
+  }
+  .fav-radial-fallback.hidden { display: none; }
+  .fav-radial-run-dot {
+    position: absolute; top: 3px; right: 3px;
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--ok); box-shadow: 0 0 7px rgba(34, 197, 94, .9);
+    display: none; pointer-events: none;
+  }
+  .fav-radial-item.is-running .fav-radial-run-dot { display: block; }
+  .fav-radial-lbl {
+    position: absolute; top: calc(100% + 3px); left: 50%;
+    transform: translateX(-50%);
+    max-width: 68px; padding: 1px 6px; border-radius: 999px;
+    background: rgba(6, 10, 18, .86);
+    border: 1px solid rgba(255, 255, 255, .1);
+    color: #e2e8f0; font-size: 9.5px; font-weight: 700; line-height: 1.3;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    pointer-events: none;
+  }
+
+  /* Interactive Floating PiP Controls & Drag Drop Zones (Direct Apps Mode) */
+  #pip-drop-zones {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 19;
+    pointer-events: none;
+    opacity: 0; transition: opacity .16s ease;
+  }
+  #pip-drop-zones.active { opacity: 1; }
+  #pip-max-zone {
+    position: absolute; top: 12px; left: 50%;
+    transform: translateX(-50%) translateY(-14px) scale(.92);
+    height: 44px; padding: 0 20px; border-radius: 999px;
+    display: inline-flex; align-items: center; gap: 8px;
+    background: rgba(11, 18, 30, .88);
+    backdrop-filter: blur(14px);
+    border: 1.5px solid rgba(56, 189, 248, .48);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .62);
+    color: #bae6fd; font-size: 13px; font-weight: 800; letter-spacing: .2px;
+    transition: transform .18s cubic-bezier(.34, 1.56, .64, 1), background .14s ease, border-color .14s ease, color .14s ease, box-shadow .14s ease;
+  }
+  #pip-drop-zones.active #pip-max-zone {
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+  #pip-max-zone.hot {
+    background: rgba(56, 189, 248, .92);
+    border-color: #e0f2fe;
+    color: #031525;
+    box-shadow: 0 0 26px rgba(56, 189, 248, .75), 0 12px 30px rgba(0, 0, 0, .68);
+    transform: translateX(-50%) translateY(2px) scale(1.1) !important;
+  }
+  #pip-close-zone {
+    position: absolute; bottom: 14px; left: 50%;
+    transform: translateX(-50%) translateY(16px) scale(.9);
+    width: 58px; height: 58px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(15, 18, 28, .88);
+    backdrop-filter: blur(14px);
+    border: 2px solid rgba(239, 68, 68, .55);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .68);
+    color: #fca5a5; font-size: 22px; font-weight: 800; line-height: 1;
+    transition: transform .18s cubic-bezier(.34, 1.56, .64, 1), background .14s ease, border-color .14s ease, color .14s ease, box-shadow .14s ease;
+  }
+  #pip-drop-zones.active #pip-close-zone {
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+  #pip-close-zone.hot {
+    background: #ef4444;
+    border-color: #fecaca;
+    color: #fff;
+    box-shadow: 0 0 30px rgba(239, 68, 68, .82), 0 12px 30px rgba(0, 0, 0, .72);
+    transform: translateX(-50%) translateY(-4px) scale(1.15) !important;
+  }
+  #pip-overlay {
+    position: absolute; top: 0; left: 0; z-index: 20;
+    display: none;
+    border-radius: 14px;
+    border: 1.5px solid rgba(56, 189, 248, .48);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .52);
+    pointer-events: none;
+    touch-action: none;
+    will-change: transform;
+  }
+  #pip-overlay.show { display: block; }
+  #pip-overlay.dragging,
+  #pip-overlay.pinching {
+    border-color: rgba(56, 189, 248, .92);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, .72), 0 0 18px rgba(56, 189, 248, .38);
+  }
+  #pip-overlay.over-close {
+    border-color: rgba(239, 68, 68, .95);
+    box-shadow: 0 16px 40px rgba(239, 68, 68, .38);
+  }
+  #pip-overlay.over-max {
+    border-color: rgba(56, 189, 248, .98);
+    box-shadow: 0 16px 40px rgba(56, 189, 248, .42);
+  }
+  .pip-drag-body {
+    position: absolute; inset: 0; border-radius: 13px;
+    pointer-events: auto; touch-action: none;
+    cursor: grab;
+    display: flex; align-items: center; justify-content: center;
+    background: transparent;
+    transition: background .15s ease;
+  }
+  #pip-overlay.dragging .pip-drag-body { cursor: grabbing; }
+  #pip-overlay.over-launcher .pip-drag-body {
+    background: rgba(11, 16, 25, .92);
+    backdrop-filter: blur(14px);
+  }
+  .pip-launcher-card {
+    display: none; flex-direction: column; align-items: center; gap: 6px;
+    padding: 10px; pointer-events: none; text-align: center;
+  }
+  #pip-overlay.over-launcher .pip-launcher-card { display: flex; }
+  .pip-launcher-icon {
+    position: relative; width: 42px; height: 42px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .pip-launcher-lbl {
+    font-size: 12px; font-weight: 700; color: #e2e8f0;
+    max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .pip-bar {
+    position: absolute; top: -38px; right: 0; z-index: 3;
+    max-width: 100%;
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 3px 5px 3px 9px; border-radius: 999px;
+    background: rgba(11, 16, 25, .88);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, .16);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .62);
+    pointer-events: auto;
+    touch-action: none;
+  }
+  #pip-overlay.bar-inside .pip-bar {
+    top: 6px; right: 6px;
+  }
+  .pip-bar-title {
+    font-size: 11px; font-weight: 700; color: #cbd5e1;
+    max-width: 104px; margin-right: 3px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    pointer-events: none;
+  }
+  .pip-bar-btn {
+    width: 32px; height: 32px; padding: 0; border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, .12);
+    background: rgba(255, 255, 255, .07);
+    color: #e2e8f0;
+    font-size: 14px; font-weight: 800; line-height: 1;
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; outline: none; flex-shrink: 0;
+    transition: background .14s ease, border-color .14s ease, color .14s ease, transform .1s ease;
+  }
+  .pip-bar-btn.max {
+    background: rgba(56, 189, 248, .2);
+    border-color: rgba(56, 189, 248, .45);
+    color: #bae6fd;
+  }
+  .pip-bar-btn.close {
+    background: rgba(239, 68, 68, .2);
+    border-color: rgba(239, 68, 68, .48);
+    color: #fca5a5;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .pip-bar-btn:hover { background: rgba(255, 255, 255, .18); color: #fff; }
+    .pip-bar-btn.max:hover { background: rgba(56, 189, 248, .38); color: #fff; }
+    .pip-bar-btn.close:hover { background: rgba(239, 68, 68, .42); color: #fff; }
+  }
+  .pip-bar-btn:active { transform: scale(.88); }
+
+  /* Compact floating window controls for any opened fullscreen app (Direct Apps Mode) */
+  #app-win-bar {
+    position: absolute; top: 10px; right: 10px; z-index: 18;
+    display: none; align-items: center; gap: 4px;
+    padding: 3px; border-radius: 999px;
+    background: rgba(11, 16, 25, .68);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, .14);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .48);
+    pointer-events: auto;
+    touch-action: none;
+  }
+  #app-win-bar.show { display: inline-flex; }
+  .app-win-btn {
+    width: 36px; height: 32px; padding: 0; border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, .1);
+    background: rgba(255, 255, 255, .06);
+    color: #e2e8f0;
+    font-size: 14px; font-weight: 800; line-height: 1;
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; outline: none; flex-shrink: 0;
+    transition: background .14s ease, border-color .14s ease, color .14s ease, transform .1s ease;
+  }
+  .app-win-btn svg {
+    width: 16px; height: 16px;
+    fill: none; stroke: currentColor; stroke-width: 2;
+    stroke-linecap: round; stroke-linejoin: round; pointer-events: none;
+  }
+  .app-win-btn.float {
+    background: rgba(56, 189, 248, .16);
+    border-color: rgba(56, 189, 248, .38);
+    color: #bae6fd;
+  }
+  .app-win-btn.close {
+    background: rgba(239, 68, 68, .16);
+    border-color: rgba(239, 68, 68, .4);
+    color: #fca5a5;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .app-win-btn:hover { background: rgba(255, 255, 255, .18); color: #fff; }
+    .app-win-btn.float:hover { background: rgba(56, 189, 248, .36); color: #fff; }
+    .app-win-btn.close:hover { background: rgba(239, 68, 68, .38); color: #fff; }
+  }
+  .app-win-btn:active { transform: scale(.9); }
+  .mode-hint {
+    font-size: 11px; color: var(--muted); line-height: 1.35;
+    margin-top: -4px;
+  }
+  .hidden-row { display: none !important; }
+
   /* Floating non-blocking toast */
   #toast {
     position: fixed; bottom: 18px; left: 50%;
@@ -751,6 +1353,109 @@
 
 <div id="stage">
   <canvas id="screen"></canvas>
+  <div id="launcher-overlay" aria-label="Installed Apps Launcher">
+    <div class="launcher-head">
+      <div class="launcher-head-left">
+        <div class="launcher-title-wrap">
+          <span class="launcher-title">Apps</span>
+          <span class="launcher-count" id="launcher-count">Loading...</span>
+        </div>
+        <div class="launcher-tabs" id="launcher-tabs" role="tablist" aria-label="App Filters">
+          <button type="button" class="launcher-tab active" data-filter="all" role="tab" aria-selected="true">
+            <span>All</span>
+            <span class="launcher-tab-cnt" id="tab-cnt-all">0</span>
+          </button>
+          <button type="button" class="launcher-tab" data-filter="favorites" role="tab" aria-selected="false">
+            <span class="tab-star" aria-hidden="true">★</span>
+            <span>Favorites</span>
+            <span class="launcher-tab-cnt" id="tab-cnt-fav">0</span>
+          </button>
+          <button type="button" class="launcher-tab" data-filter="recent" role="tab" aria-selected="false">
+            <span>Recent</span>
+            <span class="launcher-tab-cnt" id="tab-cnt-recent">0</span>
+          </button>
+        </div>
+      </div>
+      <div class="launcher-tools">
+        <div class="launcher-search-wrap">
+          <input id="launcher-search" type="search" placeholder="Search apps..." autocomplete="off" spellcheck="false">
+          <button type="button" id="launcher-search-clear" aria-label="Clear search">×</button>
+        </div>
+        <button type="button" class="icon-sm-btn" id="btn-launcher-refresh" title="Refresh Installed Apps" aria-label="Refresh Apps">
+          <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="launcher-body" id="launcher-body">
+      <div id="launcher-sections">
+        <section class="launcher-sec hidden-sec" id="sec-favorites" aria-label="Favorites">
+          <div class="launcher-sec-head">
+            <div class="launcher-sec-title">
+              <span class="sec-star" aria-hidden="true">★</span>
+              <span>Favorites</span>
+              <span class="launcher-sec-cnt" id="sec-cnt-favorites">0</span>
+            </div>
+          </div>
+          <div class="launcher-grid" id="grid-favorites"></div>
+        </section>
+
+        <section class="launcher-sec hidden-sec" id="sec-recent" aria-label="Recent Apps">
+          <div class="launcher-sec-head">
+            <div class="launcher-sec-title">
+              <span>Recent</span>
+              <span class="launcher-sec-cnt" id="sec-cnt-recent">0</span>
+            </div>
+            <button type="button" class="launcher-sec-action" id="btn-clear-recent">Clear</button>
+          </div>
+          <div class="launcher-grid" id="grid-recent"></div>
+        </section>
+
+        <section class="launcher-sec hidden-sec" id="sec-all" aria-label="All Apps">
+          <div class="launcher-sec-head" id="sec-head-all">
+            <div class="launcher-sec-title">
+              <span id="sec-title-all">All Apps</span>
+              <span class="launcher-sec-cnt" id="sec-cnt-all">0</span>
+            </div>
+          </div>
+          <div class="launcher-grid" id="grid-all"></div>
+        </section>
+
+        <div class="launcher-status hidden-sec" id="launcher-status"></div>
+      </div>
+    </div>
+  </div>
+  <div id="app-win-bar" aria-label="Fullscreen App Controls">
+    <button type="button" class="app-win-btn min" id="btn-app-win-min" title="Minimize to Launcher" aria-label="Minimize App">_</button>
+    <button type="button" class="app-win-btn float" id="btn-app-win-float" title="Float as PiP Window" aria-label="Float as PiP">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><rect x="11.5" y="11" width="7.5" height="6" rx="1.2" fill="currentColor" stroke="none"/></svg>
+    </button>
+    <button type="button" class="app-win-btn close" id="btn-app-win-close" title="Close App" aria-label="Close App">✕</button>
+  </div>
+  <div id="pip-drop-zones" aria-hidden="true">
+    <div id="pip-max-zone"><span>⤢</span><span>Fullscreen</span></div>
+    <div id="pip-close-zone">✕</div>
+  </div>
+  <div id="pip-overlay" aria-label="Picture in Picture Controls">
+    <div class="pip-drag-body" id="pip-drag-body">
+      <div class="pip-launcher-card">
+        <div class="pip-launcher-icon" id="pip-launcher-icon"></div>
+        <div class="pip-launcher-lbl" id="pip-launcher-lbl">PiP</div>
+      </div>
+    </div>
+    <div class="pip-bar" id="pip-bar">
+      <span class="pip-bar-title" id="pip-bar-title">PiP</span>
+      <button type="button" class="pip-bar-btn min" id="btn-pip-min" title="Minimize PiP" aria-label="Minimize PiP">_</button>
+      <button type="button" class="pip-bar-btn max" id="btn-pip-max" title="Fullscreen" aria-label="Maximize PiP">⤢</button>
+      <button type="button" class="pip-bar-btn close" id="btn-pip-close" title="Close PiP" aria-label="Close PiP">✕</button>
+    </div>
+  </div>
+  <div id="fav-fab-backdrop" aria-hidden="true"></div>
+  <div id="fav-fab-wrap">
+    <div id="fav-radial" role="menu" aria-label="Favorite Apps"></div>
+    <button type="button" id="fav-fab" title="Favorite Apps (Drag to move)" aria-label="Favorite Apps" aria-expanded="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.85 5.77 6.37.93-4.61 4.49 1.09 6.34L12 17.34l-5.7 2.99 1.09-6.34-4.61-4.49 6.37-.93L12 2.8z"/></svg>
+    </button>
+  </div>
   <div id="splash">
     <div class="splash-ring"></div>
     <div id="splash-title">Android Auto</div>
@@ -760,7 +1465,7 @@
 </div>
 
 <div id="settings-backdrop"></div>
-<div id="settings-panel" role="dialog" aria-label="Android Auto Settings">
+<div id="settings-panel" role="dialog" aria-label="Bridge Settings">
   <div class="panel-header">
     <div>
       <h3>Layout &amp; Quality</h3>
@@ -771,29 +1476,39 @@
 
   <div id="pending-banner" class="pending-banner">Saved settings waiting for daemon restart</div>
 
-  <div class="sec-label">Display &amp; Theme</div>
+  <div class="sec-label">Operating Mode</div>
   <div class="row">
+    <label>Mode</label>
+    <div class="seg" id="seg-app-mode">
+      <button data-val="aa">Android Auto</button>
+      <button data-val="apps">Direct Apps</button>
+    </div>
+  </div>
+  <div class="mode-hint">Direct Apps skips Koala Mirror &amp; AA to save RAM/battery</div>
+
+  <div class="sec-label aa-only">Display &amp; Theme</div>
+  <div class="row aa-only">
     <label>Theme</label>
     <div class="seg" id="seg-theme">
       <button data-val="false">Day</button>
       <button data-val="true">Night</button>
     </div>
   </div>
-  <div class="row">
+  <div class="row aa-only">
     <label>Dock Side</label>
     <div class="seg" id="seg-lhd">
       <button data-val="true">Left (LHD)</button>
       <button data-val="false">Right (RHD)</button>
     </div>
   </div>
-  <div class="row">
+  <div class="row aa-only">
     <label>Screen Mode</label>
     <div class="seg" id="seg-mode">
       <button data-val="full">Full Auto</button>
       <button data-val="16_9">Wide 16:9</button>
     </div>
   </div>
-  <div class="row">
+  <div class="row aa-only">
     <label>AA Status Clock</label>
     <div class="seg" id="seg-clock">
       <button data-val="false">Show</button>
@@ -803,14 +1518,23 @@
 
   <div class="sec-label">
     <span>Video Quality</span>
-    <span class="tip">30 FPS runs coolest • 1080p sharpest</span>
+    <span class="tip" id="video-quality-tip">30 FPS runs coolest • 1080p sharpest</span>
   </div>
-  <div class="row">
+  <div class="row aa-only">
     <label>Resolution</label>
     <div class="seg" id="seg-res">
       <button data-val="480p">480p</button>
       <button data-val="720p">720p</button>
       <button data-val="1080p">1080p</button>
+    </div>
+  </div>
+  <div class="row apps-only hidden-row">
+    <label>Video Bitrate</label>
+    <div class="seg" id="seg-bitrate">
+      <button data-val="1500">1.5M</button>
+      <button data-val="2500">2.5M</button>
+      <button data-val="4000">4M</button>
+      <button data-val="6000">6M</button>
     </div>
   </div>
   <div class="row">
@@ -878,8 +1602,8 @@
   <div class="sec-label">Video Stream</div>
   <div class="health-card">
     <div class="h-rows">
-      <div class="h-row"><span class="h-k">Display / AA Rx FPS</span><span class="h-v" id="h-fps">—</span></div>
-      <div class="h-row"><span class="h-k">Bitrate (Web / AA)</span><span class="h-v" id="h-bitrate">—</span></div>
+      <div class="h-row"><span class="h-k" id="h-fps-lbl">Display / AA Rx FPS</span><span class="h-v" id="h-fps">—</span></div>
+      <div class="h-row"><span class="h-k" id="h-bw-lbl">Bitrate (Web / AA)</span><span class="h-v" id="h-bitrate">—</span></div>
       <div class="h-row"><span class="h-k">Active Viewport</span><span class="h-v mono" id="h-res">—</span></div>
       <div class="h-row"><span class="h-k">Codec / IDR Age</span><span class="h-v mono" id="h-codec">—</span></div>
       <div class="h-row"><span class="h-k">Decode Q / Present Q</span><span class="h-v mono" id="h-queues">—</span></div>
@@ -892,7 +1616,7 @@
   <div class="health-card">
     <div class="h-rows">
       <div class="h-row"><span class="h-k">WebSocket</span><span class="h-v" id="h-ws">—</span></div>
-      <div class="h-row"><span class="h-k">Android Auto</span><span class="h-v" id="h-aa">—</span></div>
+      <div class="h-row"><span class="h-k" id="h-backend-lbl">Android Auto</span><span class="h-v" id="h-aa">—</span></div>
       <div class="h-row"><span class="h-k">Daemon Uptime</span><span class="h-v mono" id="h-uptime">—</span></div>
     </div>
   </div>
@@ -966,6 +1690,51 @@
   const btnApply = document.getElementById('btn-apply');
   const btnResetAa = document.getElementById('btn-reset-aa');
   const toastEl = document.getElementById('toast');
+  const launcherOverlay = document.getElementById('launcher-overlay');
+  const launcherBody = document.getElementById('launcher-body');
+  const launcherTabs = document.getElementById('launcher-tabs');
+  const tabCntAll = document.getElementById('tab-cnt-all');
+  const tabCntFav = document.getElementById('tab-cnt-fav');
+  const tabCntRecent = document.getElementById('tab-cnt-recent');
+  const secFavorites = document.getElementById('sec-favorites');
+  const secCntFavorites = document.getElementById('sec-cnt-favorites');
+  const gridFavorites = document.getElementById('grid-favorites');
+  const secRecent = document.getElementById('sec-recent');
+  const secCntRecent = document.getElementById('sec-cnt-recent');
+  const gridRecent = document.getElementById('grid-recent');
+  const btnClearRecent = document.getElementById('btn-clear-recent');
+  const secAll = document.getElementById('sec-all');
+  const secTitleAll = document.getElementById('sec-title-all');
+  const secCntAll = document.getElementById('sec-cnt-all');
+  const gridAll = document.getElementById('grid-all');
+  const launcherStatus = document.getElementById('launcher-status');
+  const launcherCount = document.getElementById('launcher-count');
+  const launcherSearch = document.getElementById('launcher-search');
+  const launcherSearchClear = document.getElementById('launcher-search-clear');
+  const btnLauncherRefresh = document.getElementById('btn-launcher-refresh');
+  const favFabBackdrop = document.getElementById('fav-fab-backdrop');
+  const favFabWrap = document.getElementById('fav-fab-wrap');
+  const favFab = document.getElementById('fav-fab');
+  const favRadial = document.getElementById('fav-radial');
+  const pipDropZones = document.getElementById('pip-drop-zones');
+  const pipMaxZone = document.getElementById('pip-max-zone');
+  const pipCloseZone = document.getElementById('pip-close-zone');
+  const pipOverlay = document.getElementById('pip-overlay');
+  const pipDragBody = document.getElementById('pip-drag-body');
+  const pipLauncherIcon = document.getElementById('pip-launcher-icon');
+  const pipLauncherLbl = document.getElementById('pip-launcher-lbl');
+  const pipBarTitle = document.getElementById('pip-bar-title');
+  const btnPipMin = document.getElementById('btn-pip-min');
+  const btnPipMax = document.getElementById('btn-pip-max');
+  const btnPipClose = document.getElementById('btn-pip-close');
+  const appWinBar = document.getElementById('app-win-bar');
+  const btnAppWinMin = document.getElementById('btn-app-win-min');
+  const btnAppWinFloat = document.getElementById('btn-app-win-float');
+  const btnAppWinClose = document.getElementById('btn-app-win-close');
+  const videoQualityTip = document.getElementById('video-quality-tip');
+  const hFpsLbl = document.getElementById('h-fps-lbl');
+  const hBwLbl = document.getElementById('h-bw-lbl');
+  const hBackendLbl = document.getElementById('h-backend-lbl');
 
   const hBadge = document.getElementById('h-badge');
   const hBatTemp = document.getElementById('h-bat-temp');
@@ -989,8 +1758,107 @@
   let activeW = 1920, activeH = 1080;
   let screenMode = 'full';
   let nightMode = false;
+  let leftHandDrive = true;
+  let runMode = 'aa';
+  let appsBitrateKbps = 2500;
+  let launcherVisible = false;
+  let installedApps = [];
+  let installedLoaded = false;
+  let installedFetchInFlight = false;
+  let lastLauncherKey = '';
+  let launcherFilter = 'all';
+
+  const FAV_KEY = 'tesla_aa_fav_apps_v1';
+  const RECENT_KEY = 'tesla_aa_recent_apps_v1';
+  const FAB_POS_KEY = 'tesla_aa_fab_pos_v1';
+  const MAX_FAVORITES = 24;
+  const MAX_RECENTS = 8;
+  const LONG_PRESS_MS = 500;
+  const FAB_SIZE = 48;
+  const FAB_INSET = 22;
+  const FAB_MARGIN = FAB_INSET + FAB_SIZE / 2;
+  const loadedIconPkgs = new Set();
+
+  function loadFabPos() {
+    try {
+      const raw = localStorage.getItem(FAB_POS_KEY);
+      if (!raw) return null;
+      const p = JSON.parse(raw);
+      if (p && typeof p.rx === 'number' && typeof p.ry === 'number' && isFinite(p.rx) && isFinite(p.ry)) {
+        return { rx: Math.max(0, Math.min(1, p.rx)), ry: Math.max(0, Math.min(1, p.ry)) };
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function saveFabPos(rx, ry) {
+    try {
+      localStorage.setItem(FAB_POS_KEY, JSON.stringify({
+        rx: Number(Math.max(0, Math.min(1, rx)).toFixed(4)),
+        ry: Number(Math.max(0, Math.min(1, ry)).toFixed(4)),
+      }));
+    } catch (_) {}
+  }
+
+  let fabNormPos = loadFabPos();
+  let fabCx = FAB_MARGIN;
+  let fabCy = FAB_MARGIN;
+  let fabMenuOpen = false;
+  let fabDrag = null;
+
+  let activePipTask = null;
+  let activeFullscreenTask = null;
+  let pipLastIconPkg = '';
+  const pipPointers = new Map();
+  let pipTouchActive = false;
+  let pipDrag = null;
+  let pipPinch = null;
+  let pipMinVdW = 240;
+  let pipMinVdH = 138;
+  let pipWheelTimer = null;
+  let pipIgnoreServerUntil = 0;
+  let pipLastMoveSendMs = 0;
+  let pipHoverZone = null;
+
+  function loadStoredKeys(storageKey, maxLen) {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const out = [];
+      const seen = new Set();
+      for (const item of parsed) {
+        if (typeof item !== 'string') continue;
+        const trimmed = item.trim();
+        if (!trimmed || seen.has(trimmed)) continue;
+        seen.add(trimmed);
+        out.push(trimmed);
+        if (out.length >= maxLen) break;
+      }
+      return out;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveStoredKeys(storageKey, list) {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(list));
+    } catch (_) {}
+  }
+
+  let favoriteKeys = loadStoredKeys(FAV_KEY, MAX_FAVORITES);
+  let recentKeys = loadStoredKeys(RECENT_KEY, MAX_RECENTS);
+  let lpTimer = null;
+  let lpPointerId = null;
+  let lpStartX = 0;
+  let lpStartY = 0;
+  let suppressTileClickUntil = 0;
 
   const cfgState = {
+    mode: 'aa',
+    apps_bitrate_kbps: 2500,
     resolution: '1080p',
     fps: 30,
     dpi: 200,
@@ -1117,6 +1985,7 @@
       canvas.style.width = cw + 'px';
       canvas.style.height = ch + 'px';
     }
+    syncCanvasAnchoredOverlays();
   }
 
   function sendViewport() {
@@ -1129,6 +1998,8 @@
   window.addEventListener('resize', () => {
     fitCanvas();
     scheduleDockLayout();
+    applyFabPosition();
+    renderPipOverlay();
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(sendViewport, 250);
   });
@@ -1152,6 +2023,8 @@
       scheduleKmPoll();
     } else {
       clearAllPointers();
+      pipTouchActive = false;
+      pipPointers.clear();
       resetDecoder();
       clearTimeout(kmPollTimer);
       kmPollTimer = null;
@@ -1350,6 +2223,9 @@
         try {
           const msg = JSON.parse(ev.data);
           if (msg.type === 'config') {
+            const prevMode = runMode;
+            runMode = msg.mode === 'apps' ? 'apps' : 'aa';
+            if (typeof msg.appsBitrateKbps === 'number') appsBitrateKbps = msg.appsBitrateKbps;
             fullW = msg.width || 1920;
             fullH = msg.height || 1080;
             marginW = msg.marginW || 0;
@@ -1357,19 +2233,68 @@
             activeW = msg.activeW || (fullW - marginW);
             activeH = msg.activeH || (fullH - marginH);
             screenMode = msg.screenMode || 'full';
+            if (typeof msg.leftHand === 'boolean') {
+              leftHandDrive = msg.leftHand;
+            }
             serverStatus.aaConnected = !!msg.aaConnected;
             serverStatus.videoPaused = !!msg.videoPaused;
             if (typeof msg.nightMode === 'boolean') {
               nightMode = msg.nightMode;
               syncThemeUI();
             }
-            fitCanvas();
-            if (!msg.aaConnected) {
-              splashSub.textContent = 'Starting Android Auto...';
-            } else if (framesDecoded === 0) {
-              splashSub.textContent = 'Waiting for first keyframe...';
+            if (runMode === 'apps') {
+              if (typeof msg.launcherVisible === 'boolean') {
+                launcherVisible = msg.launcherVisible;
+              } else if (prevMode !== 'apps') {
+                launcherVisible = true;
+              }
+              if (!installedLoaded) fetchInstalledApps(false);
+            } else {
+              launcherVisible = false;
             }
+            syncModeChroming();
+            fitCanvas();
+            applyFabPosition();
+            renderPipOverlay();
+            if (!msg.aaConnected) {
+              splashTitle.textContent = runMode === 'apps' ? 'Direct Apps' : 'Android Auto';
+              splashSub.textContent = runMode === 'apps'
+                ? 'Starting Direct Apps virtual display...'
+                : 'Starting Android Auto...';
+            } else if (framesDecoded === 0 && !(runMode === 'apps' && launcherVisible)) {
+              splashTitle.textContent = runMode === 'apps' ? 'Direct Apps' : 'Android Auto';
+              splashSub.textContent = 'Waiting for first keyframe...';
+            } else if (runMode === 'apps' && launcherVisible) {
+              splash.classList.add('hidden');
+            }
+            updateStatusPill(false);
+          } else if (msg.type === 'apps_update') {
+            if (msg.state && typeof msg.state === 'object') {
+              kmState = {
+                active: !!msg.state.active,
+                display_id: msg.state.display_id ?? null,
+                home_task_id: msg.state.home_task_id ?? null,
+                apps: Array.isArray(msg.state.apps) ? msg.state.apps : [],
+              };
+            }
+            if (runMode === 'apps' && typeof msg.launcherVisible === 'boolean') {
+              launcherVisible = msg.launcherVisible;
+              syncLauncherOverlay();
+            }
+            updateAppsBadge();
+            if (appsPanel.classList.contains('open')) renderAppsList();
+            if (launcherVisible) renderLauncherGrid({ preserveScroll: true });
+            renderPipOverlay();
+            if (fabMenuOpen) renderFabRadialItems();
+          } else if (msg.type === 'pip_bounds') {
+            handleServerPipBounds(msg);
           } else if (msg.type === 'status') {
+            if (msg.mode === 'apps' || msg.mode === 'aa') runMode = msg.mode;
+            if (typeof msg.appsBitrateKbps === 'number') appsBitrateKbps = msg.appsBitrateKbps;
+            if (runMode === 'apps' && typeof msg.launcherVisible === 'boolean') {
+              launcherVisible = msg.launcherVisible;
+              syncLauncherOverlay();
+            }
             serverStatus.aaConnected = !!msg.aaConnected;
             serverStatus.videoReady = !!msg.videoReady;
             serverStatus.videoPaused = !!msg.videoPaused;
@@ -1395,7 +2320,9 @@
               ? 'Adapting layout to Tesla screen...'
               : msg.reason === 'config'
                 ? 'Applying new settings...'
-                : 'Restarting Android Auto...';
+                : runMode === 'apps'
+                  ? 'Restarting Direct Apps...'
+                  : 'Restarting Android Auto...';
             splashSub.textContent = label;
           }
         } catch (_) {}
@@ -1485,6 +2412,10 @@
   }
 
   canvas.addEventListener('pointerdown', (e) => {
+    if (pipTouchActive || pipPinch) {
+      e.preventDefault();
+      return;
+    }
     if (
       settingsPanel.classList.contains('open') ||
       appsPanel.classList.contains('open') ||
@@ -1559,6 +2490,8 @@
       };
     });
   }
+  bindSeg('seg-app-mode', 'mode', (v) => v);
+  bindSeg('seg-bitrate', 'apps_bitrate_kbps', (v) => Number(v));
   bindSeg('seg-lhd', 'left_hand', (v) => v === 'true');
   bindSeg('seg-mode', 'screen_mode', (v) => v);
   bindSeg('seg-clock', 'hide_clock', (v) => v === 'true');
@@ -1576,7 +2509,16 @@
         b.classList.toggle('active', b.dataset.val === String(val));
       });
     };
+    const isAppsCfg = cfgState.mode === 'apps';
+    document.querySelectorAll('.aa-only').forEach((el) => el.classList.toggle('hidden-row', isAppsCfg));
+    document.querySelectorAll('.apps-only').forEach((el) => el.classList.toggle('hidden-row', !isAppsCfg));
+    videoQualityTip.textContent = isAppsCfg
+      ? 'Native viewport • 2.5 Mbps ideal for car Wi-Fi'
+      : '30 FPS runs coolest • 1080p sharpest';
+
     syncThemeUI();
+    setActive('seg-app-mode', cfgState.mode);
+    setActive('seg-bitrate', cfgState.apps_bitrate_kbps);
     setActive('seg-lhd', cfgState.left_hand);
     setActive('seg-mode', cfgState.screen_mode);
     setActive('seg-clock', cfgState.hide_clock);
@@ -1598,7 +2540,7 @@
     resetArmed = false;
     clearTimeout(resetArmTimer);
     btnResetAa.classList.remove('armed');
-    btnResetAa.textContent = 'Reset AA';
+    btnResetAa.textContent = runMode === 'apps' ? 'Restart' : 'Reset AA';
   }
 
   async function loadSettings() {
@@ -1607,11 +2549,15 @@
       const r = await fetch('/api/config', { cache: 'no-store' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const c = await r.json();
+      cfgState.mode = c.mode === 'apps' ? 'apps' : 'aa';
+      cfgState.apps_bitrate_kbps = Number(c.apps_bitrate_kbps || 2500);
       cfgState.resolution = c.resolution || '1080p';
       cfgState.fps = Number(c.fps || 30);
       cfgState.dpi = Number(c.dpi || 200);
       cfgState.audio_sinks = false;
       cfgState.left_hand = c.left_hand !== false;
+      leftHandDrive = cfgState.left_hand;
+      applyFabPosition();
       cfgState.hide_clock = !!c.hide_clock;
       cfgState.screen_mode = c.screen_mode || 'full';
       if (typeof c.night_mode === 'boolean') nightMode = c.night_mode;
@@ -1633,6 +2579,7 @@
   function openSettings() {
     closeApps();
     closeHealth();
+    setFabMenuOpen(false);
     settingsPanel.classList.add('open');
     btnSettings.classList.add('active');
     updateBackdrop();
@@ -1650,6 +2597,7 @@
   function openApps() {
     closeSettings();
     closeHealth();
+    setFabMenuOpen(false);
     appsMsg.textContent = '';
     appsPanel.classList.add('open');
     btnApps.classList.add('active');
@@ -1670,6 +2618,7 @@
   function openHealth() {
     closeSettings();
     closeApps();
+    setFabMenuOpen(false);
     healthPanel.classList.add('open');
     statusPill.classList.add('active');
     statusPill.setAttribute('aria-expanded', 'true');
@@ -1689,6 +2638,7 @@
     closeSettings();
     closeApps();
     closeHealth();
+    setFabMenuOpen(false);
   }
 
   btnSettings.onclick = () => settingsPanel.classList.contains('open') ? closeSettings() : openSettings();
@@ -1710,7 +2660,7 @@
     return ((app.label || app.package || '?').match(/[A-Za-z0-9]/) || ['?'])[0].toUpperCase();
   }
 
-  function createAppIconEl(app, imgClass, fallbackClass) {
+  function createAppIconEl(app, imgClass, fallbackClass, lazy = false) {
     const frag = document.createDocumentFragment();
     const fallback = document.createElement('span');
     fallback.className = fallbackClass;
@@ -1718,20 +2668,26 @@
 
     if (app.package) {
       const img = document.createElement('img');
-      img.className = imgClass;
+      const alreadyLoaded = loadedIconPkgs.has(app.package);
+      img.className = alreadyLoaded ? `${imgClass} loaded no-fade` : imgClass;
+      if (alreadyLoaded) fallback.classList.add('hidden');
       img.alt = '';
       img.decoding = 'async';
+      if (lazy && !alreadyLoaded) img.loading = 'lazy';
       img.draggable = false;
       img.onload = () => {
+        loadedIconPkgs.add(app.package);
         img.classList.add('loaded');
         fallback.classList.add('hidden');
       };
       img.onerror = () => {
+        loadedIconPkgs.delete(app.package);
         img.remove();
         fallback.classList.remove('hidden');
       };
       img.src = `/api/km/icon/${encodeURIComponent(app.package)}`;
       if (img.complete && img.naturalWidth > 0) {
+        loadedIconPkgs.add(app.package);
         img.classList.add('loaded');
         fallback.classList.add('hidden');
       }
@@ -1741,6 +2697,553 @@
     }
     return frag;
   }
+
+  function extractPkgFromKey(key) {
+    if (!key || typeof key !== 'string') return '';
+    const idx = key.indexOf('/');
+    return idx > 0 ? key.slice(0, idx) : key;
+  }
+
+  function appCanonicalKey(app) {
+    return (app && (app.component || app.package)) || '';
+  }
+
+  function buildInstalledLookups(apps) {
+    const byComp = new Map();
+    const byPkg = new Map();
+    for (const app of apps) {
+      if (app.component) byComp.set(app.component, app);
+      if (app.package && !byPkg.has(app.package)) byPkg.set(app.package, app);
+    }
+    return { byComp, byPkg };
+  }
+
+  function resolveStoredApps(keys, lookups) {
+    const out = [];
+    const seen = new Set();
+    for (const k of keys) {
+      let app = lookups.byComp.get(k);
+      if (!app) {
+        const pkg = extractPkgFromKey(k);
+        if (pkg) app = lookups.byPkg.get(pkg);
+      }
+      if (!app) continue;
+      const key = appCanonicalKey(app);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(app);
+    }
+    return out;
+  }
+
+  function migrateStoredKeysIfNeeded(lookups) {
+    if (!installedLoaded || installedApps.length === 0) return;
+    const migrateList = (keys, maxLen) => {
+      let changed = false;
+      const out = [];
+      const seen = new Set();
+      for (const k of keys) {
+        let nextKey = k;
+        if (!lookups.byComp.has(k)) {
+          const pkg = extractPkgFromKey(k);
+          const matched = pkg ? lookups.byPkg.get(pkg) : null;
+          if (matched && appCanonicalKey(matched)) {
+            nextKey = appCanonicalKey(matched);
+            if (nextKey !== k) changed = true;
+          }
+        }
+        if (!seen.has(nextKey)) {
+          seen.add(nextKey);
+          out.push(nextKey);
+          if (out.length >= maxLen) break;
+        } else {
+          changed = true;
+        }
+      }
+      return { list: out, changed };
+    };
+    const favRes = migrateList(favoriteKeys, MAX_FAVORITES);
+    if (favRes.changed) {
+      favoriteKeys = favRes.list;
+      saveStoredKeys(FAV_KEY, favoriteKeys);
+    }
+    const recRes = migrateList(recentKeys, MAX_RECENTS);
+    if (recRes.changed) {
+      recentKeys = recRes.list;
+      saveStoredKeys(RECENT_KEY, recentKeys);
+    }
+  }
+
+  function canonicalizeAppRef(app) {
+    if (!app) return '';
+    if (installedLoaded && installedApps.length > 0) {
+      const lookups = buildInstalledLookups(installedApps);
+      if (app.component && lookups.byComp.has(app.component)) {
+        return appCanonicalKey(lookups.byComp.get(app.component));
+      }
+      const pkg = app.package || extractPkgFromKey(app.component || '');
+      if (pkg && lookups.byPkg.has(pkg)) {
+        return appCanonicalKey(lookups.byPkg.get(pkg));
+      }
+    }
+    return appCanonicalKey(app);
+  }
+
+  function recordRecentApp(app) {
+    const key = canonicalizeAppRef(app);
+    if (!key) return;
+    const pkg = (app && app.package) || extractPkgFromKey(key);
+    const lookups = installedLoaded && installedApps.length > 0
+      ? buildInstalledLookups(installedApps)
+      : null;
+    const next = [key];
+    for (const k of recentKeys) {
+      if (k === key) continue;
+      if (pkg && (!lookups || !lookups.byComp.has(k)) && extractPkgFromKey(k) === pkg) continue;
+      next.push(k);
+      if (next.length >= MAX_RECENTS) break;
+    }
+    recentKeys = next;
+    saveStoredKeys(RECENT_KEY, recentKeys);
+    lastLauncherKey = '';
+    if (runMode === 'apps' && launcherVisible) {
+      renderLauncherGrid({ preserveScroll: true });
+    }
+    if (fabMenuOpen) renderFabRadialItems();
+  }
+
+  function toggleFavoriteApp(app, anchorTile = null) {
+    const key = canonicalizeAppRef(app);
+    if (!key) return;
+    const pkg = (app && app.package) || extractPkgFromKey(key);
+    const lookups = buildInstalledLookups(installedApps);
+    const liveFavs = resolveStoredApps(favoriteKeys, lookups);
+    const alreadyFav = liveFavs.some((a) => appCanonicalKey(a) === key);
+
+    let added = false;
+    if (alreadyFav) {
+      favoriteKeys = favoriteKeys.filter((k) => {
+        if (k === key) return false;
+        if (pkg && !lookups.byComp.has(k) && extractPkgFromKey(k) === pkg) return false;
+        return true;
+      });
+    } else {
+      let baseKeys = favoriteKeys;
+      if (installedLoaded && installedApps.length > 0) {
+        // Reconcile stale/uninstalled entries before applying the 24-item cap
+        baseKeys = liveFavs.map((a) => appCanonicalKey(a)).filter(Boolean);
+      }
+      if (baseKeys.length >= MAX_FAVORITES) {
+        showToast(`Favorites limit (${MAX_FAVORITES}) reached`, 1800);
+        return;
+      }
+      favoriteKeys = [...baseKeys, key];
+      added = true;
+    }
+    saveStoredKeys(FAV_KEY, favoriteKeys);
+    lastLauncherKey = '';
+    renderLauncherGrid({ preserveScroll: true, anchorTile });
+    if (fabMenuOpen) renderFabRadialItems();
+    showToast(added ? 'Added to Favorites' : 'Removed from Favorites', 1400);
+  }
+
+  function clearRecentApps() {
+    if (recentKeys.length === 0) return;
+    recentKeys = [];
+    saveStoredKeys(RECENT_KEY, recentKeys);
+    lastLauncherKey = '';
+    renderLauncherGrid({ preserveScroll: true });
+    if (fabMenuOpen) renderFabRadialItems();
+    showToast('Recent apps cleared', 1400);
+  }
+
+  function cancelTileLongPress() {
+    if (lpTimer != null) {
+      clearTimeout(lpTimer);
+      lpTimer = null;
+    }
+    lpPointerId = null;
+  }
+
+  function setLauncherFilter(nextFilter) {
+    const hadSearch = !!(launcherSearch.value && launcherSearch.value.trim());
+    if (hadSearch) {
+      launcherSearch.value = '';
+    }
+    if (launcherFilter === nextFilter && !hadSearch) return;
+    launcherFilter = nextFilter;
+    launcherTabs.querySelectorAll('.launcher-tab').forEach((btn) => {
+      const isAct = btn.dataset.filter === launcherFilter;
+      btn.classList.toggle('active', isAct);
+      btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+    });
+    lastLauncherKey = '';
+    renderLauncherGrid({ resetScroll: true });
+  }
+
+  launcherTabs.querySelectorAll('.launcher-tab').forEach((btn) => {
+    btn.onclick = () => setLauncherFilter(btn.dataset.filter || 'all');
+  });
+  btnClearRecent.onclick = () => clearRecentApps();
+  launcherBody.addEventListener('scroll', cancelTileLongPress, { passive: true });
+
+  function syncLauncherOverlay() {
+    const show = runMode === 'apps' && launcherVisible;
+    launcherOverlay.classList.toggle('open', show);
+    if (show) {
+      splash.classList.add('hidden');
+      if (!installedLoaded && !installedFetchInFlight) {
+        fetchInstalledApps(false);
+      } else {
+        renderLauncherGrid({ preserveScroll: true });
+      }
+    } else {
+      cancelTileLongPress();
+    }
+    renderPipOverlay();
+  }
+
+  function syncModeChroming() {
+    const isApps = runMode === 'apps';
+    document.title = isApps ? 'Direct Apps — Tesla KSU' : 'Android Auto — Tesla KSU';
+    hFpsLbl.textContent = isApps ? 'Display / Enc FPS' : 'Display / AA Rx FPS';
+    hBwLbl.textContent = isApps ? 'Bitrate (Web / Enc)' : 'Bitrate (Web / AA)';
+    hBackendLbl.textContent = isApps ? 'Direct Apps' : 'Android Auto';
+    btnKmHome.textContent = isApps ? 'Home Grid' : 'Minimize All (KM Home)';
+    btnAaMenu.textContent = isApps ? 'All Apps' : 'AA Menu';
+    if (!resetArmed) btnResetAa.textContent = isApps ? 'Restart' : 'Reset AA';
+    favFabWrap.classList.toggle('show', isApps);
+    if (!isApps) {
+      setFabMenuOpen(false);
+      hidePipOverlay();
+    } else {
+      applyFabPosition();
+    }
+    syncLauncherOverlay();
+  }
+
+  function showLauncherStatus(text) {
+    secFavorites.classList.add('hidden-sec');
+    secRecent.classList.add('hidden-sec');
+    secAll.classList.add('hidden-sec');
+    launcherStatus.textContent = text;
+    launcherStatus.classList.remove('hidden-sec');
+  }
+
+  async function fetchInstalledApps(force = false) {
+    if (runMode !== 'apps' || installedFetchInFlight) return;
+    installedFetchInFlight = true;
+    if (!installedLoaded) {
+      launcherCount.textContent = 'Loading...';
+      showLauncherStatus('Loading phone apps...');
+    }
+    try {
+      const url = force ? '/api/apps/installed?force=1' : '/api/apps/installed';
+      const r = await fetch(url, { cache: 'no-store' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const data = await r.json();
+      if (Array.isArray(data.apps)) {
+        installedApps = data.apps;
+        installedLoaded = true;
+        migrateStoredKeysIfNeeded(buildInstalledLookups(installedApps));
+        lastLauncherKey = '';
+        renderLauncherGrid({ preserveScroll: true });
+        if (fabMenuOpen) renderFabRadialItems();
+      }
+    } catch (e) {
+      if (!installedLoaded) {
+        launcherCount.textContent = 'Unavailable';
+        showLauncherStatus(`Waiting for Direct Apps display... (${e.message})`);
+      }
+    } finally {
+      installedFetchInFlight = false;
+    }
+  }
+
+  function launchAppFromLauncher(app) {
+    if (kmActionInFlight) return;
+    recordRecentApp(app);
+    launcherVisible = false;
+    syncLauncherOverlay();
+    runKmAction(
+      { action: 'launch', component: app.component, package: app.package },
+      { closeAfter: true, toast: `Opening ${app.label || app.package}` },
+    );
+    requestKeyframe();
+  }
+
+  function createLauncherTile(app) {
+    const key = appCanonicalKey(app);
+    const tile = document.createElement('div');
+    tile.className = 'launcher-tile';
+    tile.setAttribute('role', 'button');
+    tile.tabIndex = 0;
+    tile.dataset.key = key;
+    tile._app = app;
+    tile.title = `${app.label || app.package} (${app.package})`;
+
+    const dot = document.createElement('span');
+    dot.className = 'launcher-run-dot';
+    dot.setAttribute('aria-hidden', 'true');
+
+    const starBtn = document.createElement('button');
+    starBtn.type = 'button';
+    starBtn.className = 'launcher-star-btn';
+    starBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.85 5.77 6.37.93-4.61 4.49 1.09 6.34L12 17.34l-5.7 2.99 1.09-6.34-4.61-4.49 6.37-.93L12 2.8z"/></svg>';
+    starBtn.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      cancelTileLongPress();
+    });
+    starBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      cancelTileLongPress();
+      toggleFavoriteApp(tile._app, tile);
+    });
+
+    const iconWrap = document.createElement('div');
+    iconWrap.className = 'launcher-icon-wrap';
+    iconWrap.appendChild(createAppIconEl(app, 'launcher-icon-img', 'launcher-icon-fallback', true));
+
+    const name = document.createElement('div');
+    name.className = 'launcher-name';
+    name.textContent = app.label || app.package;
+
+    tile.append(dot, starBtn, iconWrap, name);
+
+    tile.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.launcher-star-btn')) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      cancelTileLongPress();
+      lpPointerId = e.pointerId;
+      lpStartX = e.clientX;
+      lpStartY = e.clientY;
+      lpTimer = setTimeout(() => {
+        lpTimer = null;
+        lpPointerId = null;
+        suppressTileClickUntil = performance.now() + 480;
+        toggleFavoriteApp(tile._app, tile);
+      }, LONG_PRESS_MS);
+    });
+    tile.addEventListener('pointermove', (e) => {
+      if (lpTimer == null || e.pointerId !== lpPointerId) return;
+      if (Math.hypot(e.clientX - lpStartX, e.clientY - lpStartY) > 10) {
+        cancelTileLongPress();
+      }
+    });
+    tile.addEventListener('pointerup', cancelTileLongPress);
+    tile.addEventListener('pointercancel', cancelTileLongPress);
+    tile.addEventListener('pointerleave', cancelTileLongPress);
+    tile.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    tile.addEventListener('click', (e) => {
+      if (e.target.closest('.launcher-star-btn')) return;
+      if (performance.now() < suppressTileClickUntil) {
+        e.preventDefault();
+        return;
+      }
+      launchAppFromLauncher(tile._app);
+    });
+    tile.addEventListener('keydown', (e) => {
+      if (e.target !== tile) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        launchAppFromLauncher(tile._app);
+      }
+    });
+    return tile;
+  }
+
+  function updateLauncherTileState(tile, app, isRunning, isFav) {
+    tile._app = app;
+    const appName = app.label || app.package || 'app';
+    tile.classList.toggle('is-running', isRunning);
+    tile.classList.toggle('is-fav', isFav);
+    const nameEl = tile.querySelector('.launcher-name');
+    if (nameEl && nameEl.textContent !== appName) nameEl.textContent = appName;
+    const starBtn = tile.querySelector('.launcher-star-btn');
+    if (starBtn) {
+      starBtn.setAttribute('aria-pressed', isFav ? 'true' : 'false');
+      starBtn.setAttribute('aria-label', isFav ? `Unpin ${appName} from Favorites` : `Pin ${appName} to Favorites`);
+      starBtn.title = isFav ? 'Remove from Favorites' : 'Add to Favorites';
+    }
+  }
+
+  function patchLauncherGrid(gridEl, apps, runningPkgs, favKeySet) {
+    const existing = new Map();
+    for (const child of Array.from(gridEl.children)) {
+      if (child.dataset && child.dataset.key) {
+        existing.set(child.dataset.key, child);
+      }
+    }
+    const desiredKeys = new Set();
+    const orderedNodes = [];
+    for (const app of apps) {
+      const key = appCanonicalKey(app);
+      if (!key || desiredKeys.has(key)) continue;
+      desiredKeys.add(key);
+      let tile = existing.get(key);
+      if (!tile) {
+        tile = createLauncherTile(app);
+      }
+      updateLauncherTileState(tile, app, runningPkgs.has(app.package), favKeySet.has(key));
+      orderedNodes.push(tile);
+    }
+    for (const [k, node] of existing.entries()) {
+      if (!desiredKeys.has(k)) node.remove();
+    }
+    for (let i = 0; i < orderedNodes.length; i++) {
+      const want = orderedNodes[i];
+      const cur = gridEl.children[i];
+      if (cur !== want) {
+        gridEl.insertBefore(want, cur || null);
+      }
+    }
+  }
+
+  function renderLauncherGrid(opts = {}) {
+    if (runMode !== 'apps') return;
+    const rawQ = (launcherSearch.value || '').trim();
+    const q = rawQ.toLowerCase();
+    launcherSearchClear.classList.toggle('show', rawQ.length > 0);
+
+    const lookups = buildInstalledLookups(installedApps);
+    const favApps = resolveStoredApps(favoriteKeys, lookups);
+    const recentApps = resolveStoredApps(recentKeys, lookups);
+    const favKeySet = new Set(favApps.map((a) => appCanonicalKey(a)));
+    const dedupRecentApps = recentApps.filter((a) => !favKeySet.has(appCanonicalKey(a)));
+    const runningPkgs = new Set((kmState.apps || []).map((a) => a.package));
+
+    tabCntAll.textContent = String(installedApps.length);
+    tabCntFav.textContent = String(favApps.length);
+    tabCntRecent.textContent = String(recentApps.length);
+
+    const filtered = q
+      ? installedApps.filter(
+          (a) =>
+            (a.label && a.label.toLowerCase().includes(q)) ||
+            (a.package && a.package.toLowerCase().includes(q)),
+        )
+      : installedApps;
+
+    if (!installedLoaded) {
+      launcherCount.textContent = 'Loading...';
+      showLauncherStatus('Loading phone apps...');
+      return;
+    }
+
+    if (q) {
+      launcherCount.textContent = `${filtered.length} / ${installedApps.length}`;
+    } else if (launcherFilter === 'favorites') {
+      launcherCount.textContent = `${favApps.length} pinned`;
+    } else if (launcherFilter === 'recent') {
+      launcherCount.textContent = `${recentApps.length} recent`;
+    } else {
+      launcherCount.textContent = `${installedApps.length} ${installedApps.length === 1 ? 'app' : 'apps'}`;
+    }
+
+    const structKey = [
+      launcherFilter,
+      q,
+      installedApps.length,
+      favApps.map((a) => appCanonicalKey(a)).join(','),
+      recentApps.map((a) => appCanonicalKey(a)).join(','),
+      Array.from(runningPkgs).sort().join(','),
+    ].join('|');
+    if (!opts.force && structKey === lastLauncherKey) return;
+    lastLauncherKey = structKey;
+
+    const anchorTile = opts.anchorTile && opts.anchorTile.isConnected ? opts.anchorTile : null;
+    const anchorTopBefore = anchorTile ? anchorTile.getBoundingClientRect().top : null;
+    const scrollBefore = launcherBody.scrollTop;
+
+    if (q) {
+      if (filtered.length === 0) {
+        showLauncherStatus(`No apps matching "${rawQ}"`);
+      } else {
+        launcherStatus.classList.add('hidden-sec');
+        secFavorites.classList.add('hidden-sec');
+        secRecent.classList.add('hidden-sec');
+        secAll.classList.remove('hidden-sec');
+        secTitleAll.textContent = 'Search Results';
+        secCntAll.textContent = String(filtered.length);
+        patchLauncherGrid(gridAll, filtered, runningPkgs, favKeySet);
+      }
+    } else if (launcherFilter === 'favorites') {
+      if (favApps.length === 0) {
+        showLauncherStatus('Tap ★ on any app to pin it here');
+      } else {
+        launcherStatus.classList.add('hidden-sec');
+        secRecent.classList.add('hidden-sec');
+        secAll.classList.add('hidden-sec');
+        secFavorites.classList.remove('hidden-sec');
+        secCntFavorites.textContent = String(favApps.length);
+        patchLauncherGrid(gridFavorites, favApps, runningPkgs, favKeySet);
+      }
+    } else if (launcherFilter === 'recent') {
+      if (recentApps.length === 0) {
+        showLauncherStatus('Recently opened apps will appear here');
+      } else {
+        launcherStatus.classList.add('hidden-sec');
+        secFavorites.classList.add('hidden-sec');
+        secAll.classList.add('hidden-sec');
+        secRecent.classList.remove('hidden-sec');
+        secCntRecent.textContent = String(recentApps.length);
+        patchLauncherGrid(gridRecent, recentApps, runningPkgs, favKeySet);
+      }
+    } else {
+      if (installedApps.length === 0) {
+        showLauncherStatus('No launcher apps found');
+      } else {
+        launcherStatus.classList.add('hidden-sec');
+
+        if (favApps.length > 0) {
+          secFavorites.classList.remove('hidden-sec');
+          secCntFavorites.textContent = String(favApps.length);
+          patchLauncherGrid(gridFavorites, favApps, runningPkgs, favKeySet);
+        } else {
+          secFavorites.classList.add('hidden-sec');
+        }
+
+        if (dedupRecentApps.length > 0) {
+          secRecent.classList.remove('hidden-sec');
+          secCntRecent.textContent = String(dedupRecentApps.length);
+          patchLauncherGrid(gridRecent, dedupRecentApps, runningPkgs, favKeySet);
+        } else {
+          secRecent.classList.add('hidden-sec');
+        }
+
+        secAll.classList.remove('hidden-sec');
+        secTitleAll.textContent = 'All Apps';
+        secCntAll.textContent = String(installedApps.length);
+        patchLauncherGrid(gridAll, installedApps, runningPkgs, favKeySet);
+      }
+    }
+
+    if (opts.resetScroll) {
+      launcherBody.scrollTop = 0;
+    } else if (anchorTile && anchorTile.isConnected && anchorTopBefore !== null) {
+      const delta = anchorTile.getBoundingClientRect().top - anchorTopBefore;
+      if (Math.abs(delta) > 1) {
+        launcherBody.scrollTop = Math.max(0, scrollBefore + delta);
+      } else {
+        launcherBody.scrollTop = scrollBefore;
+      }
+    } else if (opts.preserveScroll) {
+      launcherBody.scrollTop = scrollBefore;
+    }
+  }
+
+  launcherSearch.addEventListener('input', () => renderLauncherGrid({ resetScroll: true }));
+  launcherSearchClear.onclick = () => {
+    launcherSearch.value = '';
+    renderLauncherGrid({ resetScroll: true });
+  };
+  btnLauncherRefresh.onclick = () => {
+    pulseBtn(btnLauncherRefresh);
+    installedLoaded = false;
+    fetchInstalledApps(true);
+  };
 
   function computeAvailableDockWidth() {
     const topW = topbar.clientWidth;
@@ -1776,9 +3279,13 @@
     return Math.max(0, Math.min(appCount - 1, maxFit));
   }
 
+  function isFloatingPipMode(app) {
+    return !!(app && (app.mode === 'pinned' || app.mode === 'freeform'));
+  }
+
   function updateDockButtonState(btn, app) {
-    const isPip = app.mode === 'pinned';
-    const isFocused = !isPip && !!app.focused;
+    const isPip = isFloatingPipMode(app);
+    const isFocused = !isPip && !!app.focused && !(runMode === 'apps' && launcherVisible);
     const name = app.label || app.package;
     btn.classList.toggle('is-focused', isFocused);
     btn.classList.toggle('is-pip', isPip);
@@ -1817,14 +3324,23 @@
         btn.onclick = () => {
           if (kmActionInFlight) return;
           const latest = kmState.apps.find((a) => a.task_id === app.task_id) || app;
-          const curPip = latest.mode === 'pinned';
-          const curFocused = !curPip && !!latest.focused;
+          const curPip = isFloatingPipMode(latest);
+          const curFocused = !curPip && !!latest.focused && !(runMode === 'apps' && launcherVisible);
           if (curFocused) {
+            if (runMode === 'apps') {
+              launcherVisible = true;
+              syncLauncherOverlay();
+            }
             runKmAction(
               { action: 'minimize', task_id: latest.task_id },
               { closeAfter: true, toast: `Minimized ${latest.label || latest.package}` },
             );
           } else {
+            if (runMode === 'apps') {
+              recordRecentApp(latest);
+              launcherVisible = false;
+              syncLauncherOverlay();
+            }
             runKmAction(
               {
                 action: 'focus',
@@ -1887,7 +3403,7 @@
   }
 
   function updatePanelCardState(card, app) {
-    const isPip = app.mode === 'pinned';
+    const isPip = isFloatingPipMode(app);
     const isActive = !isPip && (app.focused || app.visible);
     card.classList.toggle('is-active', isActive);
     const badge = card.querySelector('.km-badge');
@@ -1908,26 +3424,29 @@
 
   function renderAppsList() {
     renderKmDock();
+    const backendLabel = runMode === 'apps' ? 'Direct Apps' : 'Koala Mirror';
     if (kmState.active) {
       const n = kmState.apps.length;
       const disp = kmState.display_id != null ? `Display #${kmState.display_id}` : 'Active';
-      appsSub.textContent = `Koala Mirror • ${disp} • ${n} ${n === 1 ? 'app' : 'apps'} open`;
+      appsSub.textContent = `${backendLabel} • ${disp} • ${n} ${n === 1 ? 'app' : 'apps'} open`;
     } else {
-      appsSub.textContent = 'Koala Mirror not active';
+      appsSub.textContent = `${backendLabel} not active`;
     }
 
     if (!kmState.active) {
-      if (lastPanelStructKey !== 'inactive') {
-        lastPanelStructKey = 'inactive';
+      if (lastPanelStructKey !== 'inactive:' + runMode) {
+        lastPanelStructKey = 'inactive:' + runMode;
         appsList.textContent = '';
         const box = document.createElement('div');
         box.className = 'km-empty';
         const t = document.createElement('div');
         t.className = 'km-empty-title';
-        t.textContent = 'Koala Mirror is not active';
+        t.textContent = `${backendLabel} is not active`;
         const s = document.createElement('div');
         s.className = 'km-empty-sub';
-        s.textContent = 'Open Koala Mirror in Android Auto to view and switch opened apps here.';
+        s.textContent = runMode === 'apps'
+          ? 'Waiting for Direct Apps virtual display to start...'
+          : 'Open Koala Mirror in Android Auto to view and switch opened apps here.';
         box.append(t, s);
         appsList.appendChild(box);
       }
@@ -1935,17 +3454,19 @@
     }
 
     if (!kmState.apps || kmState.apps.length === 0) {
-      if (lastPanelStructKey !== 'empty') {
-        lastPanelStructKey = 'empty';
+      if (lastPanelStructKey !== 'empty:' + runMode) {
+        lastPanelStructKey = 'empty:' + runMode;
         appsList.textContent = '';
         const box = document.createElement('div');
         box.className = 'km-empty';
         const t = document.createElement('div');
         t.className = 'km-empty-title';
-        t.textContent = 'No apps open in Koala Mirror';
+        t.textContent = `No apps open in ${backendLabel}`;
         const s = document.createElement('div');
         s.className = 'km-empty-sub';
-        s.textContent = 'Launch any app from Koala Mirror Home — it will appear here for 1-tap switching.';
+        s.textContent = runMode === 'apps'
+          ? 'Tap any app from the Home Grid — running apps appear here and in the top dock.'
+          : 'Launch any app from Koala Mirror Home — it will appear here for 1-tap switching.';
         box.append(t, s);
         appsList.appendChild(box);
       }
@@ -1995,6 +3516,11 @@
       btnMax.className = 'km-act-btn focus';
       btnMax.onclick = () => {
         const latest = kmState.apps.find((a) => a.task_id === app.task_id) || app;
+        if (runMode === 'apps') {
+          recordRecentApp(latest);
+          launcherVisible = false;
+          syncLauncherOverlay();
+        }
         runKmAction(
           { action: 'focus', task_id: latest.task_id, component: latest.component, package: latest.package },
           { closeAfter: true, toast: `Opened ${latest.label || latest.package}` },
@@ -2004,10 +3530,23 @@
       const btnMin = document.createElement('button');
       btnMin.className = 'km-act-btn min';
       btnMin.textContent = 'Min';
-      btnMin.onclick = () => runKmAction(
-        { action: 'minimize', task_id: app.task_id },
-        { closeAfter: true, toast: 'Minimized to Koala Mirror Home' },
-      );
+      btnMin.onclick = () => {
+        const latest = kmState.apps.find((a) => a.task_id === app.task_id) || app;
+        const isPipTarget = isFloatingPipMode(latest);
+        if (runMode === 'apps' && !isPipTarget) {
+          launcherVisible = true;
+          syncLauncherOverlay();
+        }
+        runKmAction(
+          { action: 'minimize', task_id: latest.task_id },
+          {
+            closeAfter: true,
+            toast: runMode === 'apps'
+              ? (isPipTarget ? `Minimized ${latest.label || latest.package}` : 'Home Grid')
+              : 'Minimized to Koala Mirror Home',
+          },
+        );
+      };
 
       const btnClose = document.createElement('button');
       btnClose.className = 'km-act-btn close';
@@ -2046,6 +3585,11 @@
       if (appsPanel.classList.contains('open')) {
         renderAppsList();
       }
+      if (runMode === 'apps' && launcherVisible) {
+        renderLauncherGrid({ preserveScroll: true });
+      }
+      renderPipOverlay();
+      if (fabMenuOpen) renderFabRadialItems();
     } catch (e) {
       if (appsPanel.classList.contains('open')) {
         appsMsg.textContent = 'Failed to inspect apps: ' + e.message;
@@ -2096,12 +3640,24 @@
     }
   }
 
-  btnKmHome.onclick = () => runKmAction(
-    { action: 'minimize' },
-    { closeAfter: true, toast: 'Koala Mirror Home' },
-  );
+  btnKmHome.onclick = () => {
+    if (runMode === 'apps') {
+      launcherVisible = true;
+      syncLauncherOverlay();
+    }
+    runKmAction(
+      { action: 'minimize' },
+      { closeAfter: true, toast: runMode === 'apps' ? 'Home Grid' : 'Koala Mirror Home' },
+    );
+  };
 
   btnAaMenu.onclick = () => {
+    if (runMode === 'apps') {
+      closeAllDrawers();
+      launcherVisible = true;
+      syncLauncherOverlay();
+      return;
+    }
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: 'aa_home' }));
       closeApps();
@@ -2133,13 +3689,14 @@
     }
   };
 
-  // Two-tap confirmation so Reset AA is never accidentally hit while driving
+  // Two-tap confirmation so Reset is never accidentally hit while driving
   btnResetAa.onclick = async () => {
+    const targetName = runMode === 'apps' ? 'Direct Apps' : 'Android Auto';
     if (!resetArmed) {
       resetArmed = true;
       btnResetAa.classList.add('armed');
       btnResetAa.textContent = 'Confirm?';
-      panelMsg.textContent = 'Tap again to restart Android Auto';
+      panelMsg.textContent = `Tap again to restart ${targetName}`;
       clearTimeout(resetArmTimer);
       resetArmTimer = setTimeout(() => {
         disarmResetAa();
@@ -2149,12 +3706,12 @@
     }
     disarmResetAa();
     btnResetAa.disabled = true;
-    panelMsg.textContent = 'Resetting Android Auto...';
+    panelMsg.textContent = `Restarting ${targetName}...`;
     try {
       const r = await fetch('/api/reset-aa', { method: 'POST' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       closeSettings();
-      showToast('Resetting Android Auto...');
+      showToast(`Restarting ${targetName}...`);
     } catch (e) {
       panelMsg.textContent = 'Reset failed: ' + e.message;
     } finally {
@@ -2178,14 +3735,41 @@
   const btnVoice = document.getElementById('btn-voice');
 
   btnHome.onclick = () => {
+    if (runMode === 'apps') {
+      pulseBtn(btnHome);
+      closeAllDrawers();
+      launcherVisible = true;
+      syncLauncherOverlay();
+      sendJson({ type: 'smart_home' });
+      renderKmDock();
+      return;
+    }
     sendJson({ type: 'smart_home' }, btnHome);
     setTimeout(() => fetchKmApps(false), 450);
   };
   btnBack.onclick = () => {
+    if (runMode === 'apps' && launcherVisible) {
+      pulseBtn(btnBack);
+      if (launcherSearch.value) {
+        launcherSearch.value = '';
+        renderLauncherGrid({ resetScroll: true });
+      } else if (launcherFilter !== 'all') {
+        setLauncherFilter('all');
+      } else if (kmState.apps && kmState.apps.length > 0) {
+        launcherVisible = false;
+        syncLauncherOverlay();
+        renderKmDock();
+      }
+      return;
+    }
     sendJson({ type: 'smart_back' }, btnBack);
     setTimeout(() => fetchKmApps(false), 450);
   };
-  btnVoice.onclick = () => sendJson({ type: 'key', code: 84 }, btnVoice, 'Voice Assistant');
+  btnVoice.onclick = () => sendJson(
+    { type: 'key', code: runMode === 'apps' ? 231 : 84 },
+    btnVoice,
+    'Voice Assistant',
+  );
 
   function hasPhoneTelemetry() {
     return !!(phoneHealth && (phoneHealth.batTempC != null || phoneHealth.batLevel != null));
@@ -2221,11 +3805,12 @@
     const isHot = hasPhoneTelemetry() && health === 'hot';
     const showPhone = wsOpen && hasPhoneTelemetry() && (isHot || pillShowPhone);
 
+    const idleLabel = runMode === 'apps' ? 'Apps' : 'AA';
     const nextText = !wsOpen
       ? 'Offline'
       : showPhone
         ? formatPhonePillText()
-        : (currentFps > 0 ? `${currentFps} FPS` : 'AA');
+        : (currentFps > 0 ? `${currentFps} FPS` : idleLabel);
 
     let dotCls = 'dot';
     if (!wsOpen) {
@@ -2400,8 +3985,1093 @@
     }
   };
 
+  // =========================================================================
+  // Feature 1: Draggable Driver-Side Favorites Radial Bubble (#fav-fab)
+  // =========================================================================
+  function clampFabCenter(x, y) {
+    const { w: sw, h: sh } = stageSize();
+    const minX = Math.min(FAB_MARGIN, sw / 2);
+    const maxX = Math.max(minX, sw - FAB_MARGIN);
+    const minY = Math.min(FAB_MARGIN, sh / 2);
+    const maxY = Math.max(minY, sh - FAB_MARGIN);
+    return {
+      cx: Math.round(Math.max(minX, Math.min(maxX, x))),
+      cy: Math.round(Math.max(minY, Math.min(maxY, y))),
+    };
+  }
+
+  function applyFabPosition() {
+    if (runMode !== 'apps') return;
+    const { w: sw, h: sh } = stageSize();
+    let rawX, rawY;
+    if (fabNormPos) {
+      rawX = fabNormPos.rx * sw;
+      rawY = fabNormPos.ry * sh;
+    } else {
+      const box = getCanvasStageBox();
+      rawX = leftHandDrive ? (box.left + FAB_MARGIN) : (box.left + box.width - FAB_MARGIN);
+      rawY = box.top + box.height - FAB_MARGIN;
+    }
+    const clamped = clampFabCenter(rawX, rawY);
+    fabCx = clamped.cx;
+    fabCy = clamped.cy;
+    favFabWrap.style.transform = `translate3d(${fabCx}px, ${fabCy}px, 0)`;
+    if (fabMenuOpen) {
+      layoutFabRadialPositions();
+    }
+  }
+
+  function findValidArc(cx, cy, radius, sw, sh, padX, padTop, padBottom) {
+    const valid = new Array(360);
+    for (let deg = 0; deg < 360; deg++) {
+      const rad = (deg * Math.PI) / 180;
+      const px = cx + radius * Math.cos(rad);
+      const py = cy + radius * Math.sin(rad);
+      valid[deg] = px >= padX && px <= sw - padX && py >= padTop && py <= sh - padBottom;
+    }
+    let allOk = true;
+    for (let i = 0; i < 360; i++) {
+      if (!valid[i]) { allOk = false; break; }
+    }
+    if (allOk) {
+      return { fullRing: true, startDeg: -90, spanDeg: 360 };
+    }
+    let bestStart = 0, bestLen = 0;
+    let curStart = 0, curLen = 0;
+    for (let i = 0; i < 720; i++) {
+      if (valid[i % 360]) {
+        if (curLen === 0) curStart = i;
+        curLen++;
+        if (curLen > bestLen && curLen <= 360) {
+          bestLen = curLen;
+          bestStart = curStart;
+        }
+      } else {
+        curLen = 0;
+      }
+    }
+    if (bestLen === 0) {
+      // Fallback: point directly toward stage center
+      const toCenterDeg = (Math.atan2(sh / 2 - cy, sw / 2 - cx) * 180) / Math.PI;
+      return { fullRing: false, startDeg: toCenterDeg - 40, spanDeg: 80 };
+    }
+    return { fullRing: false, startDeg: bestStart % 360, spanDeg: Math.min(360, bestLen) };
+  }
+
+  function computeRadialOffsets(count, cx, cy, sw, sh) {
+    if (count <= 0) return [];
+    const padX = 36;
+    const padTop = 32;
+    const padBottom = 42;
+    const minChord = 56;
+    const clampOffset = (ox, oy) => ({
+      x: Math.round(Math.max(padX - cx, Math.min(sw - padX - cx, ox))),
+      y: Math.round(Math.max(padTop - cy, Math.min(sh - padBottom - cy, oy))),
+    });
+    const placeOnArc = (n, radius, arc) => {
+      const pts = [];
+      if (n <= 0) return pts;
+      if (arc.fullRing) {
+        const step = 360 / n;
+        for (let i = 0; i < n; i++) {
+          const rad = ((arc.startDeg + i * step) * Math.PI) / 180;
+          pts.push(clampOffset(radius * Math.cos(rad), radius * Math.sin(rad)));
+        }
+        return pts;
+      }
+      if (n === 1) {
+        const rad = ((arc.startDeg + arc.spanDeg / 2) * Math.PI) / 180;
+        pts.push(clampOffset(radius * Math.cos(rad), radius * Math.sin(rad)));
+        return pts;
+      }
+      const inset = arc.spanDeg > 48 ? 4 : 0;
+      const s = arc.startDeg + inset;
+      const span = Math.max(10, arc.spanDeg - inset * 2);
+      const step = span / (n - 1);
+      for (let i = 0; i < n; i++) {
+        const rad = ((s + i * step) * Math.PI) / 180;
+        pts.push(clampOffset(radius * Math.cos(rad), radius * Math.sin(rad)));
+      }
+      return pts;
+    };
+
+    const r1 = count <= 5 ? 92 : 102;
+    const arc1 = findValidArc(cx, cy, r1, sw, sh, padX, padTop, padBottom);
+    if (arc1.fullRing) {
+      const rRing = Math.max(92, Math.ceil((count * minChord) / (2 * Math.PI)));
+      const ringArc = findValidArc(cx, cy, rRing, sw, sh, padX, padTop, padBottom);
+      if (ringArc.fullRing) {
+        return placeOnArc(count, rRing, ringArc);
+      }
+    }
+    const arc1Len = ((arc1.spanDeg * Math.PI) / 180) * r1;
+    const cap1 = Math.max(1, Math.floor(arc1Len / minChord) + 1);
+    if (count <= cap1) {
+      return placeOnArc(count, r1, arc1);
+    }
+
+    // Two concentric arcs when near an edge/corner with many favorites (zero overlap, zero clipping)
+    const rInner = 90;
+    const arcInner = findValidArc(cx, cy, rInner, sw, sh, padX, padTop, padBottom);
+    const innerCap = Math.max(2, Math.floor((((arcInner.spanDeg * Math.PI) / 180) * rInner) / minChord) + 1);
+    const nInner = Math.min(innerCap, Math.max(2, Math.floor(count * 0.4)));
+    const nOuter = count - nInner;
+    const rOuter = 158;
+    const arcOuter = findValidArc(cx, cy, rOuter, sw, sh, padX, padTop, padBottom);
+    return [
+      ...placeOnArc(nInner, rInner, arcInner),
+      ...placeOnArc(nOuter, rOuter, arcOuter),
+    ];
+  }
+
+  function getFabApps() {
+    const lookups = buildInstalledLookups(installedApps);
+    const favs = resolveStoredApps(favoriteKeys, lookups);
+    if (favs.length > 0) return favs.slice(0, 8);
+    const recents = resolveStoredApps(recentKeys, lookups);
+    if (recents.length > 0) return recents.slice(0, 8);
+    return [];
+  }
+
+  function layoutFabRadialPositions() {
+    const items = Array.from(favRadial.children);
+    if (items.length === 0) return;
+    const { w: sw, h: sh } = stageSize();
+    const offsets = computeRadialOffsets(items.length, fabCx, fabCy, sw, sh);
+    for (let i = 0; i < items.length; i++) {
+      const el = items[i];
+      const pt = offsets[i] || { x: 0, y: 0 };
+      el.style.setProperty('--tx', `${pt.x}px`);
+      el.style.setProperty('--ty', `${pt.y}px`);
+      el.style.setProperty('--delay', `${i * 18}ms`);
+    }
+  }
+
+  function renderFabRadialItems() {
+    const apps = getFabApps();
+    const runningPkgs = new Set((kmState.apps || []).map((a) => a.package));
+    favRadial.textContent = '';
+
+    // Compact Grid / Home launcher button first (easy thumb reach closest to bubble)
+    const gridBtn = document.createElement('button');
+    gridBtn.type = 'button';
+    gridBtn.className = 'fav-radial-item is-grid';
+    gridBtn.setAttribute('role', 'menuitem');
+    gridBtn.title = 'Open All Apps Launcher';
+    gridBtn.setAttribute('aria-label', 'All Apps');
+    gridBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></svg>';
+    const gridLbl = document.createElement('span');
+    gridLbl.className = 'fav-radial-lbl';
+    gridLbl.textContent = 'Apps';
+    gridBtn.appendChild(gridLbl);
+    gridBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    gridBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setFabMenuOpen(false);
+      closeAllDrawers();
+      launcherVisible = true;
+      syncLauncherOverlay();
+      renderKmDock();
+    });
+    favRadial.appendChild(gridBtn);
+
+    for (const app of apps) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'fav-radial-item' + (runningPkgs.has(app.package) ? ' is-running' : '');
+      btn.setAttribute('role', 'menuitem');
+      const appName = app.label || app.package;
+      btn.title = appName;
+      btn.setAttribute('aria-label', appName);
+      btn.appendChild(createAppIconEl(app, 'fav-radial-icon', 'fav-radial-fallback', false));
+      const dot = document.createElement('span');
+      dot.className = 'fav-radial-run-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      const lbl = document.createElement('span');
+      lbl.className = 'fav-radial-lbl';
+      lbl.textContent = appName;
+      btn.append(dot, lbl);
+      btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setFabMenuOpen(false);
+        launchAppFromLauncher(app);
+      });
+      favRadial.appendChild(btn);
+    }
+
+    layoutFabRadialPositions();
+  }
+
+  function setFabMenuOpen(open) {
+    const next = !!(open && runMode === 'apps');
+    if (next && !installedLoaded && !installedFetchInFlight) {
+      fetchInstalledApps(false);
+    }
+    fabMenuOpen = next;
+    favFab.classList.toggle('open', next);
+    favFab.setAttribute('aria-expanded', next ? 'true' : 'false');
+    favFabBackdrop.classList.toggle('open', next);
+    if (next) {
+      renderFabRadialItems();
+      void favRadial.offsetWidth;
+      favRadial.classList.add('open');
+    } else {
+      favRadial.classList.remove('open');
+    }
+  }
+
+  favFabBackdrop.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setFabMenuOpen(false);
+  });
+
+  favFab.addEventListener('pointerdown', (e) => {
+    if (runMode !== 'apps') return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    try { favFab.setPointerCapture(e.pointerId); } catch (_) {}
+    fabDrag = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startCx: fabCx,
+      startCy: fabCy,
+      moved: false,
+    };
+  });
+
+  favFab.addEventListener('pointermove', (e) => {
+    if (!fabDrag || e.pointerId !== fabDrag.pointerId) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const dx = e.clientX - fabDrag.startX;
+    const dy = e.clientY - fabDrag.startY;
+    if (!fabDrag.moved && Math.hypot(dx, dy) >= 10) {
+      fabDrag.moved = true;
+      if (fabMenuOpen) setFabMenuOpen(false);
+      favFab.classList.add('dragging');
+    }
+    if (fabDrag.moved) {
+      const clamped = clampFabCenter(fabDrag.startCx + dx, fabDrag.startCy + dy);
+      fabCx = clamped.cx;
+      fabCy = clamped.cy;
+      favFabWrap.style.transform = `translate3d(${fabCx}px, ${fabCy}px, 0)`;
+    }
+  });
+
+  function finishFabPointer(e) {
+    if (!fabDrag || e.pointerId !== fabDrag.pointerId) return;
+    e.stopPropagation();
+    const wasMoved = fabDrag.moved;
+    fabDrag = null;
+    favFab.classList.remove('dragging');
+    if (wasMoved) {
+      const { w: sw, h: sh } = stageSize();
+      if (sw > 0 && sh > 0) {
+        fabNormPos = { rx: fabCx / sw, ry: fabCy / sh };
+        saveFabPos(fabNormPos.rx, fabNormPos.ry);
+      }
+    } else if (e.type === 'pointerup') {
+      setFabMenuOpen(!fabMenuOpen);
+    }
+  }
+  favFab.addEventListener('pointerup', finishFabPointer);
+  favFab.addEventListener('pointercancel', finishFabPointer);
+  favFab.addEventListener('lostpointercapture', finishFabPointer);
+
+  // =========================================================================
+  // Feature 2: Interactive Floating PiP Controls & Drag Gestures (#pip-overlay)
+  // =========================================================================
+  function findActivePipTask() {
+    if (runMode !== 'apps' || !kmState.active || !Array.isArray(kmState.apps)) return null;
+    return kmState.apps.find(
+      (a) => isFloatingPipMode(a) && a.visible && a.bounds && a.bounds.w > 0 && a.bounds.h > 0,
+    ) || null;
+  }
+
+  function handleServerPipBounds(msg) {
+    if (!msg || !msg.bounds || typeof msg.task_id !== 'number') return;
+    const b = msg.bounds;
+    if (!(b.w > 0 && b.h > 0)) return;
+    const app = Array.isArray(kmState.apps)
+      ? kmState.apps.find((a) => a.task_id === msg.task_id)
+      : null;
+    if (app) {
+      app.bounds = { x: b.x, y: b.y, w: b.w, h: b.h };
+      if (typeof msg.mode === 'string' && msg.mode) app.mode = msg.mode;
+    }
+    if (activePipTask && activePipTask.task_id === msg.task_id) {
+      activePipTask.bounds = { x: b.x, y: b.y, w: b.w, h: b.h };
+      if (typeof msg.mode === 'string' && msg.mode) activePipTask.mode = msg.mode;
+    }
+
+    const r = vdBoundsToStageRect(b);
+    if (pipPinch && pipPinch.task.task_id === msg.task_id) {
+      // Learn Android's effective minimum freeform size without snapping mid-pinch
+      if (b.w > pipPinch.curVdW + 12) pipMinVdW = Math.max(pipMinVdW, b.w);
+      if (b.h > pipPinch.curVdH + 12) pipMinVdH = Math.max(pipMinVdH, b.h);
+      if (msg.ok === false) {
+        pipPinch.curLeft = r.left;
+        pipPinch.curTop = r.top;
+        pipPinch.curW = r.width;
+        pipPinch.curH = r.height;
+        pipPinch.curVdW = b.w;
+        pipPinch.curVdH = b.h;
+        applyPipOverlayRect(r.left, r.top, r.width, r.height);
+      }
+      return;
+    }
+
+    if (pipDrag && pipDrag.task.task_id === msg.task_id) {
+      if (msg.ok === false) {
+        // Server rejected/could not move: snap overlay cleanly back to real rendered pixels
+        pipDrag.origLeft = r.left;
+        pipDrag.origTop = r.top;
+        pipDrag.curLeft = r.left;
+        pipDrag.curTop = r.top;
+        pipDrag.width = r.width;
+        pipDrag.height = r.height;
+        pipDrag.vdW = b.w;
+        pipDrag.vdH = b.h;
+        applyPipOverlayRect(r.left, r.top, r.width, r.height);
+      } else if (Math.abs(b.w - pipDrag.vdW) > 4 || Math.abs(b.h - pipDrag.vdH) > 4) {
+        // Mode transition (pinned -> freeform) or Android minSize adjusted dimensions:
+        // keep overlay frame sized 1:1 with real SurfaceFlinger pixels centered under the finger.
+        const dw = r.width - pipDrag.width;
+        const dh = r.height - pipDrag.height;
+        pipDrag.width = r.width;
+        pipDrag.height = r.height;
+        pipDrag.vdW = b.w;
+        pipDrag.vdH = b.h;
+        pipDrag.origLeft -= dw / 2;
+        pipDrag.origTop -= dh / 2;
+        const minL = pipDrag.box.left;
+        const maxL = Math.max(minL, pipDrag.box.left + pipDrag.box.width - pipDrag.width);
+        const minT = pipDrag.box.top;
+        const maxT = Math.max(minT, pipDrag.box.top + pipDrag.box.height - pipDrag.height);
+        pipDrag.curLeft = Math.max(minL, Math.min(maxL, pipDrag.curLeft - dw / 2));
+        pipDrag.curTop = Math.max(minT, Math.min(maxT, pipDrag.curTop - dh / 2));
+        applyPipOverlayRect(pipDrag.curLeft, pipDrag.curTop, pipDrag.width, pipDrag.height);
+      }
+      return;
+    }
+
+    if (activePipTask && activePipTask.task_id === msg.task_id) {
+      pipIgnoreServerUntil = 0;
+      applyPipOverlayRect(r.left, r.top, r.width, r.height);
+    }
+  }
+
+  function getCanvasStageBox() {
+    const sr = stage.getBoundingClientRect();
+    const cr = canvas.getBoundingClientRect();
+    return {
+      left: cr.left - sr.left,
+      top: cr.top - sr.top,
+      width: Math.max(1, cr.width),
+      height: Math.max(1, cr.height),
+      stageLeft: sr.left,
+      stageTop: sr.top,
+      stageW: Math.max(1, sr.width),
+      stageH: Math.max(1, sr.height),
+    };
+  }
+
+  function syncCanvasAnchoredOverlays() {
+    const box = getCanvasStageBox();
+    pipDropZones.style.left = `${Math.round(box.left)}px`;
+    pipDropZones.style.top = `${Math.round(box.top)}px`;
+    pipDropZones.style.width = `${Math.round(box.width)}px`;
+    pipDropZones.style.height = `${Math.round(box.height)}px`;
+    const rightGap = Math.max(0, box.stageW - (box.left + box.width));
+    appWinBar.style.top = `${Math.round(box.top + 10)}px`;
+    appWinBar.style.right = `${Math.round(rightGap + 10)}px`;
+  }
+
+  function vdBoundsToStageRect(b) {
+    const box = getCanvasStageBox();
+    const sx = box.width / Math.max(1, activeW);
+    const sy = box.height / Math.max(1, activeH);
+    return {
+      left: box.left + b.x * sx,
+      top: box.top + b.y * sy,
+      width: Math.max(80, b.w * sx),
+      height: Math.max(60, b.h * sy),
+      sx,
+      sy,
+      box,
+    };
+  }
+
+  function applyPipOverlayRect(left, top, width, height) {
+    pipOverlay.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
+    pipOverlay.style.width = `${Math.round(width)}px`;
+    pipOverlay.style.height = `${Math.round(height)}px`;
+    pipOverlay.classList.toggle('bar-inside', top < 44);
+  }
+
+  function hidePipOverlay() {
+    activePipTask = null;
+    pipPointers.clear();
+    pipTouchActive = false;
+    pipDrag = null;
+    pipPinch = null;
+    pipMinVdW = 240;
+    pipMinVdH = 138;
+    pipOverlay.classList.remove('show', 'dragging', 'pinching', 'over-close', 'over-max', 'over-launcher', 'bar-inside');
+    pipDropZones.classList.remove('active');
+    pipCloseZone.classList.remove('hot');
+    pipMaxZone.classList.remove('hot');
+    pipHoverZone = null;
+  }
+
+  function findActiveFullscreenTask() {
+    if (runMode !== 'apps' || launcherVisible || !kmState.active || !Array.isArray(kmState.apps)) return null;
+    const nonFloat = kmState.apps.filter((a) => !isFloatingPipMode(a));
+    return nonFloat.find((a) => a.focused && a.visible)
+      || nonFloat.find((a) => a.visible)
+      || null;
+  }
+
+  function renderAppWinBar() {
+    syncCanvasAnchoredOverlays();
+    const fs = findActiveFullscreenTask();
+    activeFullscreenTask = fs;
+    appWinBar.classList.toggle('show', !!fs);
+  }
+
+  function renderPipOverlay() {
+    renderAppWinBar();
+    const pip = findActivePipTask();
+    if (!pip) {
+      if (!pipDrag && !pipPinch) {
+        pipIgnoreServerUntil = 0;
+        hidePipOverlay();
+      }
+      return;
+    }
+    activePipTask = pip;
+    const name = pip.label || pip.package || 'PiP';
+    pipBarTitle.textContent = name;
+    pipLauncherLbl.textContent = `${name} · PiP`;
+    if (pipLastIconPkg !== pip.package) {
+      pipLastIconPkg = pip.package || '';
+      pipLauncherIcon.textContent = '';
+      pipLauncherIcon.appendChild(createAppIconEl(pip, 'fav-radial-icon', 'fav-radial-fallback', false));
+    }
+    pipOverlay.classList.toggle('over-launcher', launcherVisible);
+    pipOverlay.classList.add('show');
+
+    // Never snap back while actively dragging/pinching or right after releasing a gesture
+    if (pipDrag || pipPinch || performance.now() < pipIgnoreServerUntil) return;
+    const r = vdBoundsToStageRect(pip.bounds);
+    applyPipOverlayRect(r.left, r.top, r.width, r.height);
+  }
+
+  function sendMovePip(taskId, x, y, w, h, isFinal) {
+    const ix = Math.round(x);
+    const iy = Math.round(y);
+    const iw = Math.round(w);
+    const ih = Math.round(h);
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({
+        type: 'move_pip',
+        task_id: taskId,
+        x: ix,
+        y: iy,
+        w: iw,
+        h: ih,
+        final: !!isFinal,
+      }));
+    } else if (isFinal) {
+      fetch('/api/km/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'move_pip',
+          task_id: taskId,
+          x: ix,
+          y: iy,
+          w: iw,
+          h: ih,
+          final: true,
+        }),
+      }).catch(() => {});
+    }
+  }
+
+  function injectSingleCanvasTap(clientX, clientY) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const pt = mapCoords(clientX, clientY);
+    const sendOne = (action) => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      const buf = new Uint8Array(9);
+      buf[0] = 0x10;
+      buf[1] = action;
+      buf[2] = 0;
+      buf[3] = 1;
+      buf[4] = 0;
+      buf[5] = (pt.x >> 8) & 0xff;
+      buf[6] = pt.x & 0xff;
+      buf[7] = (pt.y >> 8) & 0xff;
+      buf[8] = pt.y & 0xff;
+      ws.send(buf.buffer);
+    };
+    sendOne(0);
+    setTimeout(() => sendOne(1), 40);
+  }
+
+  function hitTestZone(el, clientX, clientY, padPx) {
+    const r = el.getBoundingClientRect();
+    return clientX >= r.left - padPx && clientX <= r.right + padPx
+      && clientY >= r.top - padPx && clientY <= r.bottom + padPx;
+  }
+
+  function evaluatePipDropZone(clientX, clientY) {
+    const closeRect = pipCloseZone.getBoundingClientRect();
+    const maxRect = pipMaxZone.getBoundingClientRect();
+    const overClose = hitTestZone(pipCloseZone, clientX, clientY, 22)
+      || (clientX >= closeRect.left - 34 && clientX <= closeRect.right + 34 && clientY >= closeRect.top - 16);
+    const overMax = !overClose && (
+      hitTestZone(pipMaxZone, clientX, clientY, 18)
+      || (clientX >= maxRect.left - 30 && clientX <= maxRect.right + 30 && clientY <= maxRect.bottom + 16)
+    );
+    return overClose ? 'close' : overMax ? 'max' : null;
+  }
+
+  function minimizeActiveFullscreen() {
+    if (!activeFullscreenTask || kmActionInFlight) return;
+    const app = activeFullscreenTask;
+    launcherVisible = true;
+    syncLauncherOverlay();
+    runKmAction(
+      { action: 'minimize', task_id: app.task_id },
+      { closeAfter: false, toast: `Minimized ${app.label || app.package}` },
+    );
+  }
+
+  function floatActiveFullscreen() {
+    if (!activeFullscreenTask || kmActionInFlight) return;
+    const app = activeFullscreenTask;
+    const targetW = Math.max(260, Math.min(activeW - 24, Math.round(activeW * 0.34)));
+    const targetH = Math.max(146, Math.min(activeH - 24, Math.round((targetW * 9) / 16)));
+    const targetX = Math.max(0, activeW - targetW - 20);
+    const targetY = Math.max(0, activeH - targetH - 20);
+    const otherNonFloat = (kmState.apps || []).some(
+      (a) => a.task_id !== app.task_id && !isFloatingPipMode(a),
+    );
+    if (!otherNonFloat) {
+      launcherVisible = true;
+      syncLauncherOverlay();
+    }
+    runKmAction(
+      {
+        action: 'move_pip',
+        task_id: app.task_id,
+        x: targetX,
+        y: targetY,
+        w: targetW,
+        h: targetH,
+        final: true,
+      },
+      { closeAfter: false, toast: `Floated ${app.label || app.package}` },
+    );
+  }
+
+  function closeActiveFullscreen() {
+    if (!activeFullscreenTask || kmActionInFlight) return;
+    const app = activeFullscreenTask;
+    runKmAction(
+      { action: 'close', task_id: app.task_id, package: app.package, component: app.component },
+      { closeAfter: false, toast: `Closed ${app.label || app.package}` },
+    );
+  }
+
+  for (const [btn, fn] of [
+    [btnAppWinMin, minimizeActiveFullscreen],
+    [btnAppWinFloat, floatActiveFullscreen],
+    [btnAppWinClose, closeActiveFullscreen],
+  ]) {
+    btn.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+    });
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      fn();
+    });
+  }
+
+  function minimizeActivePip() {
+    if (!activePipTask || kmActionInFlight) return;
+    const pip = activePipTask;
+    pipIgnoreServerUntil = 0;
+    hidePipOverlay();
+    runKmAction(
+      { action: 'minimize', task_id: pip.task_id },
+      { closeAfter: false, toast: `Minimized ${pip.label || pip.package}` },
+    );
+  }
+
+  function maximizeActivePip() {
+    if (!activePipTask || kmActionInFlight) return;
+    const pip = activePipTask;
+    pipIgnoreServerUntil = 0;
+    recordRecentApp(pip);
+    launcherVisible = false;
+    syncLauncherOverlay();
+    hidePipOverlay();
+    runKmAction(
+      { action: 'focus', task_id: pip.task_id, component: pip.component, package: pip.package },
+      { closeAfter: true, toast: `Expanded ${pip.label || pip.package}` },
+    );
+    requestKeyframe();
+  }
+
+  function closeActivePip() {
+    if (!activePipTask || kmActionInFlight) return;
+    const pip = activePipTask;
+    pipIgnoreServerUntil = 0;
+    hidePipOverlay();
+    runKmAction(
+      { action: 'close', task_id: pip.task_id, package: pip.package, component: pip.component },
+      { closeAfter: false, toast: `Closed ${pip.label || pip.package}` },
+    );
+  }
+
+  for (const [btn, fn] of [
+    [btnPipMin, minimizeActivePip],
+    [btnPipMax, maximizeActivePip],
+    [btnPipClose, closeActivePip],
+  ]) {
+    btn.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+    });
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      fn();
+    });
+  }
+
+  // Prevent iPadOS Safari native gesture zoom on the PiP overlay
+  for (const gEv of ['gesturestart', 'gesturechange', 'gestureend']) {
+    pipOverlay.addEventListener(gEv, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    }, { passive: false });
+  }
+
+  function beginPipPinch() {
+    if (!activePipTask || !activePipTask.bounds || pipPointers.size < 2) return;
+    const [p1, p2] = Array.from(pipPointers.values());
+    const startDist = Math.max(24, Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY));
+    const startMidX = (p1.clientX + p2.clientX) / 2;
+    const startMidY = (p1.clientY + p2.clientY) / 2;
+
+    // Preserve live drag position if transitioning seamlessly from 1-finger drag to 2-finger pinch
+    let r;
+    if (pipDrag) {
+      r = {
+        left: pipDrag.curLeft,
+        top: pipDrag.curTop,
+        width: pipDrag.width,
+        height: pipDrag.height,
+        sx: pipDrag.sx,
+        sy: pipDrag.sy,
+        box: pipDrag.box,
+        vdW: pipDrag.vdW,
+        vdH: pipDrag.vdH,
+      };
+    } else {
+      const m = vdBoundsToStageRect(activePipTask.bounds);
+      r = { ...m, vdW: activePipTask.bounds.w, vdH: activePipTask.bounds.h };
+    }
+
+    pipDrag = null;
+    pipHoverZone = null;
+    pipDropZones.classList.remove('active');
+    pipCloseZone.classList.remove('hot');
+    pipMaxZone.classList.remove('hot');
+    pipOverlay.classList.remove('over-close', 'over-max');
+    pipOverlay.classList.add('dragging', 'pinching');
+
+    pipPinch = {
+      task: activePipTask,
+      startLeft: r.left,
+      startTop: r.top,
+      startW: r.width,
+      startH: r.height,
+      startVdW: r.vdW,
+      startVdH: r.vdH,
+      aspect: Math.max(0.4, Math.min(3.0, r.vdW / Math.max(1, r.vdH))),
+      startDist,
+      startMidX,
+      startMidY,
+      curLeft: r.left,
+      curTop: r.top,
+      curW: r.width,
+      curH: r.height,
+      curVdW: r.vdW,
+      curVdH: r.vdH,
+      sx: r.sx,
+      sy: r.sy,
+      box: r.box,
+    };
+  }
+
+  function clampPinchDims(rawW, aspect) {
+    const maxW = Math.max(246, activeW - 8);
+    const maxH = Math.max(140, activeH - 8);
+    const minW = Math.min(maxW, Math.max(240, pipMinVdW));
+    const minH = Math.min(maxH, Math.max(138, pipMinVdH));
+
+    let w = Math.max(minW, Math.min(maxW, rawW));
+    let h = w / aspect;
+    if (h > maxH) {
+      h = maxH;
+      w = Math.max(minW, Math.min(maxW, h * aspect));
+    }
+    if (h < minH) {
+      h = minH;
+      w = Math.max(minW, Math.min(maxW, h * aspect));
+    }
+    return { w: Math.round(w), h: Math.round(h) };
+  }
+
+  function finalizePipPinch() {
+    if (!pipPinch) return;
+    const p = pipPinch;
+    pipPinch = null;
+    pipOverlay.classList.remove('dragging', 'pinching');
+    const vdX = Math.round(Math.max(0, Math.min(activeW - p.curVdW, (p.curLeft - p.box.left) / p.sx)));
+    const vdY = Math.round(Math.max(0, Math.min(activeH - p.curVdH, (p.curTop - p.box.top) / p.sy)));
+    if (p.task.bounds) {
+      p.task.bounds = { x: vdX, y: vdY, w: p.curVdW, h: p.curVdH };
+    }
+    pipIgnoreServerUntil = performance.now() + 550;
+    sendMovePip(p.task.task_id, vdX, vdY, p.curVdW, p.curVdH, true);
+  }
+
+  function startPipGesturePoint(id, clientX, clientY) {
+    if (!activePipTask || !activePipTask.bounds) return;
+    if (fabMenuOpen) setFabMenuOpen(false);
+    pipPointers.set(id, { clientX, clientY });
+
+    if (pipPointers.size === 2) {
+      beginPipPinch();
+      return;
+    }
+    if (pipPointers.size > 2 || pipPinch) return;
+
+    syncCanvasAnchoredOverlays();
+    const r = vdBoundsToStageRect(activePipTask.bounds);
+    pipDrag = {
+      pointerId: id,
+      task: activePipTask,
+      startClientX: clientX,
+      startClientY: clientY,
+      origLeft: r.left,
+      origTop: r.top,
+      curLeft: r.left,
+      curTop: r.top,
+      width: r.width,
+      height: r.height,
+      sx: r.sx,
+      sy: r.sy,
+      box: r.box,
+      vdW: activePipTask.bounds.w,
+      vdH: activePipTask.bounds.h,
+      moved: false,
+    };
+    pipHoverZone = null;
+  }
+
+  function updatePipPinchFromPointers() {
+    if (!pipPinch || pipPointers.size < 2) return;
+    const [p1, p2] = Array.from(pipPointers.values());
+    const curDist = Math.max(20, Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY));
+    const curMidX = (p1.clientX + p2.clientX) / 2;
+    const curMidY = (p1.clientY + p2.clientY) / 2;
+    const scale = curDist / pipPinch.startDist;
+    const dims = clampPinchDims(pipPinch.startVdW * scale, pipPinch.aspect);
+    const newW = dims.w * pipPinch.sx;
+    const newH = dims.h * pipPinch.sy;
+    const startCenterL = pipPinch.startLeft + pipPinch.startW / 2;
+    const startCenterT = pipPinch.startTop + pipPinch.startH / 2;
+    const panX = curMidX - pipPinch.startMidX;
+    const panY = curMidY - pipPinch.startMidY;
+    const minL = pipPinch.box.left;
+    const maxL = Math.max(minL, pipPinch.box.left + pipPinch.box.width - newW);
+    const minT = pipPinch.box.top;
+    const maxT = Math.max(minT, pipPinch.box.top + pipPinch.box.height - newH);
+    const nextL = Math.max(minL, Math.min(maxL, startCenterL + panX - newW / 2));
+    const nextT = Math.max(minT, Math.min(maxT, startCenterT + panY - newH / 2));
+
+    pipPinch.curLeft = nextL;
+    pipPinch.curTop = nextT;
+    pipPinch.curW = newW;
+    pipPinch.curH = newH;
+    pipPinch.curVdW = dims.w;
+    pipPinch.curVdH = dims.h;
+    applyPipOverlayRect(nextL, nextT, newW, newH);
+
+    const now = performance.now();
+    if (now - pipLastMoveSendMs >= 70) {
+      pipLastMoveSendMs = now;
+      const vdX = Math.max(0, Math.min(activeW - dims.w, (nextL - pipPinch.box.left) / pipPinch.sx));
+      const vdY = Math.max(0, Math.min(activeH - dims.h, (nextT - pipPinch.box.top) / pipPinch.sy));
+      sendMovePip(pipPinch.task.task_id, vdX, vdY, dims.w, dims.h, false);
+    }
+  }
+
+  function updatePipSingleDrag(id, clientX, clientY) {
+    if (!pipDrag || id !== pipDrag.pointerId) return;
+    const dx = clientX - pipDrag.startClientX;
+    const dy = clientY - pipDrag.startClientY;
+    if (!pipDrag.moved && Math.hypot(dx, dy) >= 8) {
+      pipDrag.moved = true;
+      syncCanvasAnchoredOverlays();
+      pipOverlay.classList.add('dragging');
+      pipDropZones.classList.add('active');
+    }
+    if (!pipDrag.moved) return;
+
+    const minL = pipDrag.box.left;
+    const maxL = Math.max(minL, pipDrag.box.left + pipDrag.box.width - pipDrag.width);
+    const minT = pipDrag.box.top;
+    const maxT = Math.max(minT, pipDrag.box.top + pipDrag.box.height - pipDrag.height);
+    const nextL = Math.max(minL, Math.min(maxL, pipDrag.origLeft + dx));
+    const nextT = Math.max(minT, Math.min(maxT, pipDrag.origTop + dy));
+    pipDrag.curLeft = nextL;
+    pipDrag.curTop = nextT;
+    applyPipOverlayRect(nextL, nextT, pipDrag.width, pipDrag.height);
+
+    const zone = evaluatePipDropZone(clientX, clientY);
+    const overClose = zone === 'close';
+    const overMax = zone === 'max';
+    pipHoverZone = zone;
+    pipCloseZone.classList.toggle('hot', overClose);
+    pipMaxZone.classList.toggle('hot', overMax);
+    pipOverlay.classList.toggle('over-close', overClose);
+    pipOverlay.classList.toggle('over-max', overMax);
+
+    const now = performance.now();
+    if (!overClose && !overMax && now - pipLastMoveSendMs >= 70) {
+      pipLastMoveSendMs = now;
+      const vdX = Math.max(0, Math.min(activeW - pipDrag.vdW, (nextL - pipDrag.box.left) / pipDrag.sx));
+      const vdY = Math.max(0, Math.min(activeH - pipDrag.vdH, (nextT - pipDrag.box.top) / pipDrag.sy));
+      sendMovePip(pipDrag.task.task_id, vdX, vdY, pipDrag.vdW, pipDrag.vdH, false);
+    }
+  }
+
+  function endPipGesturePoint(id, isCommit, clientX, clientY) {
+    if (!pipPointers.has(id)) return;
+    pipPointers.delete(id);
+
+    if (pipPinch) {
+      if (pipPointers.size < 2) {
+        // End pinch cleanly without jumping into 1-finger drag on the remaining lifted finger
+        finalizePipPinch();
+      }
+      return;
+    }
+
+    if (!pipDrag || id !== pipDrag.pointerId) return;
+    const d = pipDrag;
+    const zone = pipHoverZone;
+    pipDrag = null;
+    pipHoverZone = null;
+    pipOverlay.classList.remove('dragging', 'over-close', 'over-max');
+    pipDropZones.classList.remove('active');
+    pipCloseZone.classList.remove('hot');
+    pipMaxZone.classList.remove('hot');
+
+    if (!d.moved) {
+      if (isCommit) {
+        if (launcherVisible) {
+          maximizeActivePip();
+        } else {
+          // Pass tap straight through to Android so PiP playback controls work natively
+          injectSingleCanvasTap(clientX, clientY);
+        }
+      }
+      return;
+    }
+
+    if (isCommit && zone === 'close') {
+      activePipTask = d.task;
+      closeActivePip();
+      return;
+    }
+    if (isCommit && zone === 'max') {
+      activePipTask = d.task;
+      maximizeActivePip();
+      return;
+    }
+
+    // Drop freely anywhere inside the canvas
+    const vdX = Math.round(Math.max(0, Math.min(activeW - d.vdW, (d.curLeft - d.box.left) / d.sx)));
+    const vdY = Math.round(Math.max(0, Math.min(activeH - d.vdH, (d.curTop - d.box.top) / d.sy)));
+    if (d.task.bounds) {
+      d.task.bounds = { x: vdX, y: vdY, w: d.vdW, h: d.vdH };
+    }
+    pipIgnoreServerUntil = performance.now() + 650;
+    sendMovePip(d.task.task_id, vdX, vdY, d.vdW, d.vdH, true);
+  }
+
+  // Native TouchEvent path for PiP drag + 2-finger pinch (avoids iPadOS Safari setPointerCapture
+  // multi-touch cancellation AND lets finger 2 land anywhere on #stage when pinching a small PiP).
+  pipDragBody.addEventListener('touchstart', (e) => {
+    if (!activePipTask || !activePipTask.bounds) return;
+    e.stopPropagation();
+    e.preventDefault();
+    pipTouchActive = true;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      startPipGesturePoint('t:' + t.identifier, t.clientX, t.clientY);
+    }
+  }, { passive: false });
+
+  stage.addEventListener('touchstart', (e) => {
+    if (!pipTouchActive || !activePipTask || !activePipTask.bounds) return;
+    let added = false;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      const key = 't:' + t.identifier;
+      if (!pipPointers.has(key)) {
+        startPipGesturePoint(key, t.clientX, t.clientY);
+        added = true;
+      }
+    }
+    if (added) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }, { passive: false, capture: true });
+
+  stage.addEventListener('touchmove', (e) => {
+    if (!pipTouchActive) return;
+    let matched = false;
+    let singleId = null;
+    let singleX = 0, singleY = 0;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      const key = 't:' + t.identifier;
+      if (pipPointers.has(key)) {
+        pipPointers.set(key, { clientX: t.clientX, clientY: t.clientY });
+        matched = true;
+        singleId = key;
+        singleX = t.clientX;
+        singleY = t.clientY;
+      }
+    }
+    if (!matched) return;
+    e.stopPropagation();
+    e.preventDefault();
+    if (pipPinch && pipPointers.size >= 2) {
+      updatePipPinchFromPointers();
+    } else if (singleId != null) {
+      updatePipSingleDrag(singleId, singleX, singleY);
+    }
+  }, { passive: false, capture: true });
+
+  function handlePipTouchEnd(e) {
+    if (!pipTouchActive) return;
+    const isCommit = e.type === 'touchend';
+    let matched = false;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      const key = 't:' + t.identifier;
+      if (pipPointers.has(key)) {
+        matched = true;
+        endPipGesturePoint(key, isCommit, t.clientX, t.clientY);
+      }
+    }
+    if (matched) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+    if (pipPointers.size === 0) {
+      pipTouchActive = false;
+    }
+  }
+  stage.addEventListener('touchend', handlePipTouchEnd, { passive: false, capture: true });
+  stage.addEventListener('touchcancel', handlePipTouchEnd, { passive: false, capture: true });
+
+  // PointerEvent path strictly for mouse / pen / non-touch devices
+  pipDragBody.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch') return;
+    if (!activePipTask || !activePipTask.bounds) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    try { pipDragBody.setPointerCapture(e.pointerId); } catch (_) {}
+    startPipGesturePoint('p:' + e.pointerId, e.clientX, e.clientY);
+  });
+
+  pipDragBody.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch') return;
+    const key = 'p:' + e.pointerId;
+    if (!pipPointers.has(key)) return;
+    e.stopPropagation();
+    e.preventDefault();
+    pipPointers.set(key, { clientX: e.clientX, clientY: e.clientY });
+    if (pipPinch && pipPointers.size >= 2) {
+      updatePipPinchFromPointers();
+    } else {
+      updatePipSingleDrag(key, e.clientX, e.clientY);
+    }
+  });
+
+  function finishPipPointer(e) {
+    if (e.pointerType === 'touch') return;
+    const key = 'p:' + e.pointerId;
+    if (!pipPointers.has(key)) return;
+    e.stopPropagation();
+    endPipGesturePoint(key, e.type === 'pointerup', e.clientX, e.clientY);
+  }
+  pipDragBody.addEventListener('pointerup', finishPipPointer);
+  pipDragBody.addEventListener('pointercancel', finishPipPointer);
+  pipDragBody.addEventListener('lostpointercapture', finishPipPointer);
+
+  // Desktop trackpad / Ctrl+Wheel pinch-to-resize bonus on PiP overlay
+  pipOverlay.addEventListener('wheel', (e) => {
+    if (!e.ctrlKey || !activePipTask || !activePipTask.bounds || pipDrag || pipPinch) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const b = activePipTask.bounds;
+    const factor = Math.exp(-e.deltaY * 0.004);
+    const aspect = Math.max(0.4, Math.min(3.0, b.w / Math.max(1, b.h)));
+    const dims = clampPinchDims(b.w * factor, aspect);
+    const cx = b.x + b.w / 2;
+    const cy = b.y + b.h / 2;
+    const nx = Math.round(Math.max(0, Math.min(activeW - dims.w, cx - dims.w / 2)));
+    const ny = Math.round(Math.max(0, Math.min(activeH - dims.h, cy - dims.h / 2)));
+    activePipTask.bounds = { x: nx, y: ny, w: dims.w, h: dims.h };
+    const r = vdBoundsToStageRect(activePipTask.bounds);
+    applyPipOverlayRect(r.left, r.top, r.width, r.height);
+    pipIgnoreServerUntil = performance.now() + 500;
+    sendMovePip(activePipTask.task_id, nx, ny, dims.w, dims.h, false);
+    clearTimeout(pipWheelTimer);
+    const tid = activePipTask.task_id;
+    pipWheelTimer = setTimeout(() => {
+      if (activePipTask && activePipTask.task_id === tid && activePipTask.bounds) {
+        const fb = activePipTask.bounds;
+        sendMovePip(tid, fb.x, fb.y, fb.w, fb.h, true);
+      }
+    }, 180);
+  }, { passive: false });
+
   updateAppsBadge();
   updateStatusPill(false);
+  applyFabPosition();
+  renderPipOverlay();
   if (!document.hidden) {
     fetchKmApps(false);
     scheduleKmPoll();

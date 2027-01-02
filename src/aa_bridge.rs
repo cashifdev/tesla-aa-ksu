@@ -19,6 +19,7 @@ use bytes::{BufMut, Bytes, BytesMut};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock, broadcast, mpsc, watch};
 
+use crate::direct_bridge::{DirectBridgeHandle, InstalledApp, align_direct_viewport};
 use crate::h264::{combine_sps_pps, inspect_annexb};
 use crate::phone_health::PhoneHealthReader;
 use crate::video_stats::{VideoStats, epoch_ms};
@@ -132,6 +133,21 @@ impl DisplayLayout {
         }
     }
 
+    /// Exact margin-free layout for Direct Root Apps Mode (even-aligned native Tesla viewport).
+    pub fn direct_native(vw: u16, vh: u16) -> Self {
+        let (w, h) = align_direct_viewport(vw, vh);
+        Self {
+            width: w,
+            height: h,
+            margin_w: 0,
+            margin_h: 0,
+            active_w: w,
+            active_h: h,
+            viewport_w: vw,
+            viewport_h: vh,
+        }
+    }
+
     /// Compute exact even margins inside container (preset.width x preset.height)
     /// to match a landscape Tesla browser viewport (vw x vh) edge-to-edge with zero distortion.
     pub fn from_viewport(preset: &VideoPreset, vw: u16, vh: u16) -> Self {
@@ -227,6 +243,14 @@ impl CodecCache {
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TaskBounds {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct KmAppInfo {
     pub task_id: u32,
@@ -236,6 +260,8 @@ pub struct KmAppInfo {
     pub mode: String,      // "fullscreen", "pinned", "freeform", etc.
     pub visible: bool,
     pub focused: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<TaskBounds>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -283,6 +309,9 @@ impl Drop for BusyGuard<'_> {
 
 pub struct SharedBridgeState {
     pub started_at: Instant,
+    pub mode: String,
+    pub apps_bitrate_kbps: u32,
+    pub left_hand: bool,
     pub preset: VideoPreset,
     pub viewport_file: Option<PathBuf>,
     pub screen_mode: String,
@@ -322,29 +351,63 @@ pub struct SharedBridgeState {
     pub video_tx: broadcast::Sender<VideoPacket>,
     pub config_tx: broadcast::Sender<String>,
     pub aa_cmd_tx: RwLock<Option<mpsc::Sender<SendableAndroidAutoMessage>>>,
+    /// Present when running in Direct Root "Apps Mode" (`MODE=apps`).
+    pub direct: Option<Arc<DirectBridgeHandle>>,
 }
 
 impl SharedBridgeState {
+    #[cfg(test)]
     pub fn new(
         preset: VideoPreset,
         viewport_file: Option<PathBuf>,
         screen_mode: String,
         night_mode: bool,
     ) -> Arc<Self> {
-        let mut initial_layout = DisplayLayout::native(&preset);
-        if screen_mode != "16_9" {
+        Self::new_with_mode(
+            preset,
+            viewport_file,
+            screen_mode,
+            night_mode,
+            "aa".into(),
+            2500,
+            true,
+        )
+    }
+
+    pub fn new_with_mode(
+        preset: VideoPreset,
+        viewport_file: Option<PathBuf>,
+        screen_mode: String,
+        night_mode: bool,
+        mode: String,
+        apps_bitrate_kbps: u32,
+        left_hand: bool,
+    ) -> Arc<Self> {
+        let is_apps = mode == "apps";
+        let apps_bitrate_kbps = apps_bitrate_kbps.clamp(1000, 10000);
+        let mut initial_layout = if is_apps {
+            DisplayLayout::direct_native(968, 704)
+        } else {
+            DisplayLayout::native(&preset)
+        };
+        if is_apps || screen_mode != "16_9" {
             if let Some(ref vf) = viewport_file {
                 if let Ok(txt) = std::fs::read_to_string(vf) {
                     if let Ok(sv) = serde_json::from_str::<SavedViewport>(&txt) {
-                        initial_layout = DisplayLayout::from_viewport(&preset, sv.w, sv.h);
+                        initial_layout = if is_apps {
+                            DisplayLayout::direct_native(sv.w, sv.h)
+                        } else {
+                            DisplayLayout::from_viewport(&preset, sv.w, sv.h)
+                        };
                         log::info!(
-                            "Loaded saved Tesla viewport {}x{} -> active {}x{} (margins {}x{})",
+                            "Loaded saved Tesla viewport {}x{} -> active {}x{} (margins {}x{}, mode={})",
                             sv.w,
                             sv.h,
                             initial_layout.active_w,
                             initial_layout.active_h,
                             initial_layout.margin_w,
-                            initial_layout.margin_h
+                            initial_layout.margin_h,
+                            mode
                         );
                     }
                 }
@@ -353,8 +416,16 @@ impl SharedBridgeState {
         let (video_tx, _) = broadcast::channel(VIDEO_BROADCAST_CAP);
         let (config_tx, _) = broadcast::channel(16);
         let (exit_tx, _) = watch::channel(None);
+        let direct = if is_apps {
+            Some(DirectBridgeHandle::new(apps_bitrate_kbps))
+        } else {
+            None
+        };
         Arc::new(Self {
             started_at: Instant::now(),
+            mode,
+            apps_bitrate_kbps,
+            left_hand,
             preset,
             viewport_file,
             screen_mode,
@@ -384,13 +455,40 @@ impl SharedBridgeState {
             video_tx,
             config_tx,
             aa_cmd_tx: RwLock::new(None),
+            direct,
         })
+    }
+
+    pub fn is_apps_mode(&self) -> bool {
+        self.direct.is_some()
+    }
+
+    pub fn is_launcher_visible(&self) -> bool {
+        self.direct
+            .as_ref()
+            .is_some_and(|d| d.launcher_visible.load(Ordering::Relaxed))
+    }
+
+    pub fn current_apps_bitrate_kbps(&self) -> u32 {
+        self.direct
+            .as_ref()
+            .map(|d| d.bitrate_kbps.load(Ordering::Relaxed))
+            .unwrap_or(self.apps_bitrate_kbps)
+    }
+
+    pub async fn set_apps_bitrate_live(&self, kbps: u32) {
+        if let Some(ref direct) = self.direct {
+            direct.set_bitrate(kbps).await;
+        }
     }
 
     pub async fn config_json(&self) -> String {
         let l = *self.layout.read().await;
         serde_json::json!({
             "type": "config",
+            "mode": self.mode,
+            "appsBitrateKbps": self.current_apps_bitrate_kbps(),
+            "launcherVisible": self.is_launcher_visible(),
             "width": l.width,
             "height": l.height,
             "marginW": l.margin_w,
@@ -398,6 +496,7 @@ impl SharedBridgeState {
             "activeW": l.active_w,
             "activeH": l.active_h,
             "screenMode": self.screen_mode,
+            "leftHand": self.left_hand,
             "nightMode": self.night_mode.load(Ordering::Relaxed),
             "fps": self.preset.fps,
             "aaConnected": self.aa_connected.load(Ordering::Relaxed),
@@ -410,6 +509,9 @@ impl SharedBridgeState {
     pub fn status_json(&self) -> String {
         serde_json::json!({
             "type": "status",
+            "mode": self.mode,
+            "appsBitrateKbps": self.current_apps_bitrate_kbps(),
+            "launcherVisible": self.is_launcher_visible(),
             "uptimeS": self.started_at.elapsed().as_secs(),
             "aaConnected": self.aa_connected.load(Ordering::Relaxed),
             "videoReady": self.video_ready.load(Ordering::Relaxed),
@@ -445,10 +547,11 @@ impl SharedBridgeState {
         });
     }
 
-    /// Auto-adapt Android Auto VideoConfig margins to match landscape Tesla browser viewport edge-to-edge.
+    /// Auto-adapt display resolution / AA VideoConfig margins to match landscape Tesla viewport edge-to-edge.
     pub async fn update_viewport(&self, vw: u16, vh: u16) -> bool {
-        // Ignore portrait / absurd viewports or when user explicitly locked 16:9 widescreen layout
-        if self.screen_mode == "16_9"
+        let is_apps = self.is_apps_mode();
+        // Ignore portrait / absurd viewports or (in AA mode) when user explicitly locked 16:9 widescreen layout
+        if (!is_apps && self.screen_mode == "16_9")
             || vw < 480
             || vh < 320
             || vw <= vh
@@ -465,12 +568,19 @@ impl SharedBridgeState {
         if self.exit_requested.load(Ordering::Relaxed) {
             return false;
         }
-        let next = DisplayLayout::from_viewport(&self.preset, vw, vh);
+        let next = if is_apps {
+            DisplayLayout::direct_native(vw, vh)
+        } else {
+            DisplayLayout::from_viewport(&self.preset, vw, vh)
+        };
         let changed = {
             let mut cur = self.layout.write().await;
-            let dw = cur.margin_w.abs_diff(next.margin_w);
-            let dh = cur.margin_h.abs_diff(next.margin_h);
-            if dw <= 8 && dh <= 8 {
+            let same = if is_apps {
+                cur.active_w.abs_diff(next.active_w) <= 8 && cur.active_h.abs_diff(next.active_h) <= 8
+            } else {
+                cur.margin_w.abs_diff(next.margin_w) <= 8 && cur.margin_h.abs_diff(next.margin_h) <= 8
+            };
+            if same {
                 false
             } else {
                 *cur = next;
@@ -480,7 +590,8 @@ impl SharedBridgeState {
 
         if changed {
             log::info!(
-                "Adapting AA display to Tesla viewport {}x{} -> active {}x{} (margins {}x{})",
+                "Adapting {} display to Tesla viewport {}x{} -> active {}x{} (margins {}x{})",
+                self.mode,
                 vw,
                 vh,
                 next.active_w,
@@ -495,7 +606,7 @@ impl SharedBridgeState {
                     }
                 }
             }
-            // Exit cleanly so OS closes the AA TCP socket immediately and supervisor restarts us quickly
+            // Exit cleanly so supervisor restarts the bridge/display at the exact adapted size
             self.request_exit(0, "viewport");
         }
         changed
@@ -513,6 +624,13 @@ impl SharedBridgeState {
     }
 
     pub async fn send_touch(&self, action: u8, action_index: u32, pointers: &[(u32, u32, u32)]) {
+        let layout = *self.layout.read().await;
+        if let Some(ref direct) = self.direct {
+            direct
+                .send_touch(action, action_index, pointers, layout.active_w, layout.active_h)
+                .await;
+            return;
+        }
         let touch_action = match action {
             0 => Wifi::touch_action::Enum::PRESS,
             1 => Wifi::touch_action::Enum::RELEASE,
@@ -521,7 +639,6 @@ impl SharedBridgeState {
             6 => Wifi::touch_action::Enum::POINTER_UP,
             _ => return,
         };
-        let layout = *self.layout.read().await;
         let mut te = Wifi::TouchEvent::new();
         te.set_touch_action(touch_action);
         te.set_action_index(action_index);
@@ -541,6 +658,10 @@ impl SharedBridgeState {
     }
 
     pub async fn send_keycode(&self, keycode: u32) {
+        if let Some(ref direct) = self.direct {
+            direct.send_key(keycode).await;
+            return;
+        }
         for pressed in [true, false] {
             let mut be = Wifi::ButtonEvent::new();
             be.set_scan_code(keycode);
@@ -559,8 +680,11 @@ impl SharedBridgeState {
         }
     }
 
-    /// Return the current Koala Mirror display/apps state, coalescing overlapping polls.
+    /// Return the current opened apps state (Direct VirtualDisplay in Apps Mode, or Koala Mirror in AA Mode).
     pub async fn get_km_state(&self) -> KmState {
+        if let Some(ref direct) = self.direct {
+            return direct.list_tasks().await;
+        }
         let Some(_guard) = BusyGuard::try_acquire(&self.km_poll_busy) else {
             return self.km_cache.read().await.clone();
         };
@@ -569,14 +693,14 @@ impl SharedBridgeState {
         state
     }
 
-    /// Smart Home: when Koala Mirror is active, ALWAYS bring `ProjectionHomeActivity` to front
-    /// on Koala Mirror's virtual display (even if an app is pinned/PiP or Resumed already shows
-    /// ProjectionHomeActivity, so the user stays in Koala Mirror Home instead of being kicked
-    /// out to Android Auto). Only sends AA KEYCODE_HOME (3) when Koala Mirror is not active.
-    ///
-    /// Never stalls: `dumpsys`/`cmd` are bounded by [`SHELL_CMD_TIMEOUT`] and overlapping taps
-    /// are coalesced by [`km_nav_busy`].
+    /// Smart Home: in Direct Apps Mode, minimizes to the browser HTML launcher overlay;
+    /// in AA Mode, brings Koala Mirror Home to front if active, otherwise sends AA KEYCODE_HOME.
     pub async fn smart_home(&self) {
+        if let Some(ref direct) = self.direct {
+            let _ = direct.minimize(None).await;
+            let _ = self.config_tx.send(self.config_json().await);
+            return;
+        }
         let Some(_guard) = BusyGuard::try_acquire(&self.km_nav_busy) else {
             return;
         };
@@ -597,10 +721,13 @@ impl SharedBridgeState {
         self.send_keycode(3).await;
     }
 
-    /// Smart Back: when Koala Mirror is active, inject `KEYCODE_BACK (4)` directly into Koala
-    /// Mirror's virtual display via `input -d <DISPLAY_ID> keyevent 4`. Only falls back to AA
-    /// `KEYCODE_BACK (4)` when Koala Mirror is not active.
+    /// Smart Back: in Direct Apps Mode, injects KEYCODE_BACK (4) via Binder directly onto our
+    /// VirtualDisplay (<1ms); in AA Mode, routes to Koala Mirror display or AA.
     pub async fn smart_back(&self) {
+        if let Some(ref direct) = self.direct {
+            direct.send_key(4).await;
+            return;
+        }
         let Some(_guard) = BusyGuard::try_acquire(&self.km_nav_busy) else {
             return;
         };
@@ -632,12 +759,17 @@ impl SharedBridgeState {
         self.send_keycode(4).await;
     }
 
-    /// Focus / maximize an opened app fullscreen (`--windowingMode 1`) on Koala Mirror's display.
+    /// Focus / maximize an opened app fullscreen on our VirtualDisplay (Apps Mode) or Koala Mirror (AA Mode).
     pub async fn km_focus(
         &self,
         component: Option<&str>,
         task_id: Option<u32>,
     ) -> Result<(), KmActionError> {
+        if let Some(ref direct) = self.direct {
+            direct.focus_task(component, task_id).await?;
+            let _ = self.config_tx.send(self.config_json().await);
+            return Ok(());
+        }
         if let Some(comp) = component {
             if !is_valid_component(comp) {
                 return Err(KmActionError::BadRequest(format!(
@@ -705,8 +837,13 @@ impl SharedBridgeState {
         Ok(())
     }
 
-    /// Minimize the current Koala Mirror app by bringing `ProjectionHomeActivity` to front.
-    pub async fn km_minimize(&self) -> Result<(), KmActionError> {
+    /// Minimize the current app (or un-pin a PiP task to background in Apps Mode; KM Home in AA Mode).
+    pub async fn km_minimize(&self, task_id: Option<u32>) -> Result<(), KmActionError> {
+        if let Some(ref direct) = self.direct {
+            direct.minimize(task_id).await?;
+            let _ = self.config_tx.send(self.config_json().await);
+            return Ok(());
+        }
         let Some(_guard) = BusyGuard::try_acquire(&self.km_nav_busy) else {
             return Err(KmActionError::Busy("Another Koala Mirror action is in progress".into()));
         };
@@ -723,13 +860,18 @@ impl SharedBridgeState {
         km_launch_home(km_disp).await.map_err(KmActionError::Failed)
     }
 
-    /// Close an opened non-protected task on Koala Mirror's virtual display via `cmd activity stack remove`.
+    /// Close an opened non-protected task on our VirtualDisplay (Apps Mode) or Koala Mirror (AA Mode).
     pub async fn km_close(
         &self,
         task_id: Option<u32>,
         package: Option<&str>,
         component: Option<&str>,
     ) -> Result<(), KmActionError> {
+        if let Some(ref direct) = self.direct {
+            direct.close_task(task_id, package, component).await?;
+            let _ = self.config_tx.send(self.config_json().await);
+            return Ok(());
+        }
         if package.is_some_and(is_protected_package)
             || component
                 .and_then(|c| c.split_once('/').map(|(p, _)| p))
@@ -778,6 +920,66 @@ impl SharedBridgeState {
             return Err(KmActionError::Failed(cmd_error_detail(&out)));
         }
         Ok(())
+    }
+
+    /// Launch any installed app directly onto our VirtualDisplay (Direct Apps Mode only).
+    pub async fn direct_launch(&self, component: &str) -> Result<(), KmActionError> {
+        let Some(ref direct) = self.direct else {
+            return Err(KmActionError::NotActive(
+                "Direct Apps Mode is not active".into(),
+            ));
+        };
+        direct.launch_app(component).await?;
+        let _ = self.config_tx.send(self.config_json().await);
+        Ok(())
+    }
+
+    /// Move or resize a floating PiP task on our VirtualDisplay (Direct Apps Mode only).
+    pub async fn km_move_pip(
+        &self,
+        task_id: u32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        is_final: bool,
+    ) -> Result<TaskBounds, KmActionError> {
+        let Some(ref direct) = self.direct else {
+            return Err(KmActionError::NotActive(
+                "Direct Apps Mode is not active".into(),
+            ));
+        };
+        let layout = *self.layout.read().await;
+        direct
+            .move_pip(task_id, x, y, w, h, layout.active_w, layout.active_h, is_final)
+            .await
+    }
+
+    /// Low-latency fire-and-forget PiP drag update over WebSocket (Direct Apps Mode only).
+    pub async fn send_move_pip_fast(
+        &self,
+        task_id: u32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        is_final: bool,
+    ) {
+        let Some(ref direct) = self.direct else {
+            return;
+        };
+        let layout = *self.layout.read().await;
+        direct
+            .move_pip_fast(task_id, x, y, w, h, layout.active_w, layout.active_h, is_final)
+            .await;
+    }
+
+    /// Return installed launcher apps for the browser app grid (Direct Apps Mode).
+    pub async fn direct_installed_apps(&self, force: bool) -> Result<Vec<InstalledApp>, String> {
+        let Some(ref direct) = self.direct else {
+            return Ok(Vec::new());
+        };
+        direct.list_installed(force).await
     }
 
     async fn is_icon_neg_cached(&self, pkg: &str) -> bool {
@@ -948,6 +1150,16 @@ impl SharedBridgeState {
     }
 
     pub async fn request_keyframe(self: &Arc<Self>) {
+        if let Some(ref direct) = self.direct {
+            self.video_stats.kf_requests.fetch_add(1, Ordering::Relaxed);
+            if direct.request_keyframe().await {
+                self.video_paused.store(false, Ordering::Relaxed);
+                self.video_stats.note_kf_toggle();
+            } else {
+                self.video_stats.kf_coalesced.fetch_add(1, Ordering::Relaxed);
+            }
+            return;
+        }
         self.request_keyframe_with_cooldown(KF_COOLDOWN_MS).await;
     }
 
@@ -1012,15 +1224,19 @@ impl SharedBridgeState {
 
     pub async fn resume_video_if_paused(&self) {
         if self.video_paused.swap(false, Ordering::Relaxed) {
-            log::info!("Browser active -> resuming Android Auto H.264 encoder");
+            log::info!("Browser active -> resuming {} H.264 encoder", self.mode);
             {
                 let mut cache = self.codec_cache.write().await;
                 cache.gop_frames.clear();
                 cache.gop_bytes = 0;
                 cache.gop_complete = false;
             }
-            self.send_aa_message(AndroidAutoMessage::VideoFocus(true))
-                .await;
+            if let Some(ref direct) = self.direct {
+                direct.set_suspended(false).await;
+            } else {
+                self.send_aa_message(AndroidAutoMessage::VideoFocus(true))
+                    .await;
+            }
         }
     }
 
@@ -1046,17 +1262,115 @@ impl SharedBridgeState {
                 && st.video_ready.load(Ordering::Relaxed)
                 && !st.video_paused.swap(true, Ordering::Relaxed)
             {
-                log::info!("No browser clients -> pausing Android Auto H.264 encoder to save heat/battery");
+                log::info!("No browser clients -> pausing {} H.264 encoder to save heat/battery", st.mode);
                 {
                     let mut cache = st.codec_cache.write().await;
                     cache.gop_frames.clear();
                     cache.gop_bytes = 0;
                     cache.gop_complete = false;
                 }
-                st.send_aa_message(AndroidAutoMessage::VideoFocus(false))
-                    .await;
+                if let Some(ref direct) = st.direct {
+                    direct.set_suspended(true).await;
+                } else {
+                    st.send_aa_message(AndroidAutoMessage::VideoFocus(false))
+                        .await;
+                }
             }
         });
+    }
+
+    /// Shared Annex-B H.264 ingest pipeline used by both Android Auto and Direct Apps Mode.
+    pub async fn ingest_h264_frame(&self, data: Vec<u8>, timestamp: Option<u64>) {
+        if data.is_empty() {
+            return;
+        }
+        let ts = timestamp.unwrap_or_else(now_micros);
+        self.frames_rx.fetch_add(1, Ordering::Relaxed);
+        self.bytes_rx.fetch_add(data.len() as u64, Ordering::Relaxed);
+
+        let info = inspect_annexb(&data);
+        self.video_stats.record_rx(&info, data.len(), timestamp);
+
+        if info.sps_nal.is_some() || info.pps_nal.is_some() {
+            let mut cache = self.codec_cache.write().await;
+            let mut params_changed = false;
+            if let Some(sps) = info.sps_nal {
+                if cache.sps.as_deref() != Some(sps.as_slice()) {
+                    cache.sps = Some(sps);
+                    params_changed = true;
+                }
+            }
+            if let Some(pps) = info.pps_nal {
+                if cache.pps.as_deref() != Some(pps.as_slice()) {
+                    cache.pps = Some(pps);
+                    params_changed = true;
+                }
+            }
+            if let (Some(sps), Some(pps)) = (&cache.sps, &cache.pps) {
+                if params_changed || cache.combined_pkt.is_none() {
+                    let combined = combine_sps_pps(sps, pps);
+                    let cfg_bytes = pack_video_packet(PKT_CONFIG, ts, &combined);
+                    cache.combined_pkt = Some(cfg_bytes.clone());
+                    // Force waiting for next IDR if codec params changed mid-stream
+                    if params_changed {
+                        cache.clear_gop();
+                    }
+                    let seq = self.video_seq.fetch_add(1, Ordering::Relaxed) + 1;
+                    let _ = self.video_tx.send(VideoPacket {
+                        seq,
+                        kind: PKT_CONFIG,
+                        bytes: cfg_bytes,
+                        enqueued_at: Instant::now(),
+                    });
+                }
+            }
+        }
+
+        if info.has_vcl {
+            if info.is_idr {
+                let bytes = if !info.has_sps || !info.has_pps {
+                    let cache = self.codec_cache.read().await;
+                    if let (Some(sps), Some(pps)) = (&cache.sps, &cache.pps) {
+                        let mut merged = Vec::with_capacity(sps.len() + pps.len() + data.len());
+                        merged.extend_from_slice(sps);
+                        merged.extend_from_slice(pps);
+                        merged.extend_from_slice(&data);
+                        pack_video_packet(PKT_KEYFRAME, ts, &merged)
+                    } else {
+                        pack_video_packet(PKT_KEYFRAME, ts, &data)
+                    }
+                } else {
+                    pack_video_packet(PKT_KEYFRAME, ts, &data)
+                };
+                let seq = self.video_seq.fetch_add(1, Ordering::Relaxed) + 1;
+                let pkt = VideoPacket {
+                    seq,
+                    kind: PKT_KEYFRAME,
+                    bytes,
+                    enqueued_at: Instant::now(),
+                };
+
+                {
+                    let mut cache = self.codec_cache.write().await;
+                    cache.push_keyframe(pkt.clone());
+                }
+                let _ = self.video_tx.send(pkt);
+            } else {
+                let bytes = pack_video_packet(PKT_DELTA, ts, &data);
+                let seq = self.video_seq.fetch_add(1, Ordering::Relaxed) + 1;
+                let pkt = VideoPacket {
+                    seq,
+                    kind: PKT_DELTA,
+                    bytes,
+                    enqueued_at: Instant::now(),
+                };
+                {
+                    let mut cache = self.codec_cache.write().await;
+                    cache.push_delta(pkt.clone());
+                }
+                let _ = self.video_tx.send(pkt);
+            }
+        }
     }
 }
 
@@ -1633,6 +1947,7 @@ pub fn parse_koalamirror_dumpsys(txt: &str) -> KmState {
             mode: task.mode.clone(),
             visible: task.visible,
             focused: focused_task_id == Some(task.task_id),
+            bounds: None,
         });
     }
 
@@ -1708,98 +2023,7 @@ impl TeslaHeadUnit {
 #[async_trait::async_trait]
 impl AndroidAutoVideoChannelTrait for TeslaHeadUnit {
     async fn receive_video(&self, data: Vec<u8>, timestamp: Option<u64>) {
-        if data.is_empty() {
-            return;
-        }
-        let ts = timestamp.unwrap_or_else(now_micros);
-        self.shared.frames_rx.fetch_add(1, Ordering::Relaxed);
-        self.shared
-            .bytes_rx
-            .fetch_add(data.len() as u64, Ordering::Relaxed);
-
-        let info = inspect_annexb(&data);
-        self.shared.video_stats.record_rx(&info, data.len(), timestamp);
-
-        if info.sps_nal.is_some() || info.pps_nal.is_some() {
-            let mut cache = self.shared.codec_cache.write().await;
-            let mut params_changed = false;
-            if let Some(sps) = info.sps_nal {
-                if cache.sps.as_deref() != Some(sps.as_slice()) {
-                    cache.sps = Some(sps);
-                    params_changed = true;
-                }
-            }
-            if let Some(pps) = info.pps_nal {
-                if cache.pps.as_deref() != Some(pps.as_slice()) {
-                    cache.pps = Some(pps);
-                    params_changed = true;
-                }
-            }
-            if let (Some(sps), Some(pps)) = (&cache.sps, &cache.pps) {
-                if params_changed || cache.combined_pkt.is_none() {
-                    let combined = combine_sps_pps(sps, pps);
-                    let cfg_bytes = pack_video_packet(PKT_CONFIG, ts, &combined);
-                    cache.combined_pkt = Some(cfg_bytes.clone());
-                    // Force waiting for next IDR if codec params changed mid-stream
-                    if params_changed {
-                        cache.clear_gop();
-                    }
-                    let seq = self.shared.video_seq.fetch_add(1, Ordering::Relaxed) + 1;
-                    let _ = self.shared.video_tx.send(VideoPacket {
-                        seq,
-                        kind: PKT_CONFIG,
-                        bytes: cfg_bytes,
-                        enqueued_at: Instant::now(),
-                    });
-                }
-            }
-        }
-
-        if info.has_vcl {
-            if info.is_idr {
-                let bytes = if !info.has_sps || !info.has_pps {
-                    let cache = self.shared.codec_cache.read().await;
-                    if let (Some(sps), Some(pps)) = (&cache.sps, &cache.pps) {
-                        let mut merged = Vec::with_capacity(sps.len() + pps.len() + data.len());
-                        merged.extend_from_slice(sps);
-                        merged.extend_from_slice(pps);
-                        merged.extend_from_slice(&data);
-                        pack_video_packet(PKT_KEYFRAME, ts, &merged)
-                    } else {
-                        pack_video_packet(PKT_KEYFRAME, ts, &data)
-                    }
-                } else {
-                    pack_video_packet(PKT_KEYFRAME, ts, &data)
-                };
-                let seq = self.shared.video_seq.fetch_add(1, Ordering::Relaxed) + 1;
-                let pkt = VideoPacket {
-                    seq,
-                    kind: PKT_KEYFRAME,
-                    bytes,
-                    enqueued_at: Instant::now(),
-                };
-
-                {
-                    let mut cache = self.shared.codec_cache.write().await;
-                    cache.push_keyframe(pkt.clone());
-                }
-                let _ = self.shared.video_tx.send(pkt);
-            } else {
-                let bytes = pack_video_packet(PKT_DELTA, ts, &data);
-                let seq = self.shared.video_seq.fetch_add(1, Ordering::Relaxed) + 1;
-                let pkt = VideoPacket {
-                    seq,
-                    kind: PKT_DELTA,
-                    bytes,
-                    enqueued_at: Instant::now(),
-                };
-                {
-                    let mut cache = self.shared.codec_cache.write().await;
-                    cache.push_delta(pkt.clone());
-                }
-                let _ = self.shared.video_tx.send(pkt);
-            }
-        }
+        self.shared.ingest_h264_frame(data, timestamp).await;
     }
 
     async fn setup_video(&self) -> Result<(), ()> {
